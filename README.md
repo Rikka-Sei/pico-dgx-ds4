@@ -16,23 +16,25 @@
 
 ## 一、实测数据
 
-<p align="center"><img src="assets/c16-nvfp4.svg" alt="Multi-user concurrency decode tok/s" width="80%"></p>
-<p align="center"><img src="assets/c1-nvfp4.svg" alt="Single-user decode tok/s" width="80%"></p>
+<p align="center"><img src="assets/c16-nvfp4.svg" alt="Multi-user concurrency decode tok/s" width="100%"></p>
+<p align="center"><img src="assets/c1-nvfp4.svg" alt="Single-user decode tok/s" width="100%"></p>
 
 以下全部在 4× NVIDIA DGX Spark 无交换机双轨 200G RoCE 直连环上，使用 [`tools/bench/bench.py`](tools/bench/bench.py)（512 输出 token、贪婪解码 `temperature=0`、关闭前缀缓存（prefix cache））测得：
 
-| 评测维度 | TensorFold（同集群） | NVFP4 初版（未折叠，4 槽） | 原仓基线（带 200G 交换机） | **本分支（无交换机环 + 零损折叠 + v2.8）** |
+| 评测项 | TensorFold | NVFP4 初版（4 槽） | 原仓基线（交换机） | **本分支（折叠 + v2.8）** |
 |---|---:|---:|---:|---:|
-| **单用户 Chat（`c1` 中位数）** | — | 84.5 tok/s | 84.0 tok/s | **86.6 tok/s** |
-| **单用户 Code（`c1` 中位数）** | — | 112.0 tok/s | 147.0 tok/s | **153.0 tok/s** |
-| **4 路并发（`distinct 4`）** | — | 141.1 tok/s | — | **237.1 tok/s**（`+68%`） |
+| **单用户 Chat（`c1`）** | — | 84.5 tok/s | 84.0 tok/s | **86.6 tok/s** |
+| **单用户 Code（`c1`）** | — | 112.0 tok/s | 147.0 tok/s | **153.0 tok/s** |
+| **4 路并发（`distinct 4`）** | — | 141.1 tok/s | — | **237.1 tok/s** |
 | **8 路并发（`distinct 8`）** | — | — | 345 tok/s | **335.5 tok/s** |
 | **16 路并发（`distinct 16`）** | — | — | 413 tok/s | **404.3 tok/s** |
 | **16 路并发（`copies 16`）** | — | — | 441 tok/s | **460.9 tok/s** |
-| **冷 Prefill（预填充，48K–87K tok）** | 4,365 tok/s | 10,313–10,528 tok/s | 10,800 tok/s | **10,429 tok/s**（TensorFold 的 2.39×） |
-| **10 KB BF16 All-Reduce（全归约）** | — | 11.95 µs | 9.9 µs（交换机） / 12.3 µs（直连环） | **11.95 µs**（80 次/步共 0.96 ms） |
-| **6-row DSpark 验证步耗时** | — | 34.8–35.9 ms | 34.8 ms | **32.85–33.70 ms** |
-| **单节点权重 / 上下文 / 槽位** | ~90 GiB RAM | 76.34 GiB / 256K / 4 | 72.38 GiB / 1M / 16 | **72.38 GiB / 1M / 16**（启动 12 s） |
+| **冷 Prefill（预填充，48K–87K）** | 4,365 tok/s | 10,313–10,528 tok/s | 10,800 tok/s | **10,429 tok/s** |
+| **10 KB BF16 All-Reduce（全归约）** | — | 11.95 µs | 9.9 / 12.3 µs | **11.95 µs** |
+| **6-row DSpark 验证步** | — | 34.8–35.9 ms | 34.8 ms | **32.85–33.70 ms** |
+| **单节点权重 / 上下文 / 槽位** | ~90 GiB | 76.34 GiB / 256K / 4 | 72.38 GiB / 1M / 16 | **72.38 GiB / 1M / 16** |
+
+> 表注：原仓基线列中 10 KB All-Reduce 分别为交换机直连（9.9 µs）与直连环（12.3 µs）；本分支 80 次 All-Reduce 累计 0.96 ms/步，4 路并发较未折叠初版提升 68%，冷 Prefill 为同集群 TensorFold 的 2.39×，服务冷启动耗时 12 s。
 
 ---
 
@@ -43,17 +45,18 @@ NVIDIA DGX Spark（GB10）的硬件配置为 128 GB 统一内存（LPDDR5X 实�
 上游引擎（C++/CUDA 内联 PTX（并行线程执行指令）+ `ibverbs` + Rust）围绕上述三处约束做了针对性实现：
 
 ```mermaid
-flowchart LR
-    U["OpenAI API 客户端"] --> F["dsfront (Rust)<br/>BPE / 1017 模板 / 会话前缀表"]
-    F -->|"Unix Socket"| E0["Rank 0 调度器<br/>16 槽位 / 1M 上下文 / CED 切片"]
-    E0 <-->|"Dual-Rail 200G RoCE<br/>ibverbs CPU Proxy (11.95 us AR)"| Ring["4x DGX Spark 无交换机环<br/>Rank 0 -> 1 -> 2 -> 3 -> 0"]
-    subgraph Kernel["单节点 GB10 (sm_121a) 执行引擎"]
-        direction TB
-        W["预排布权重 .dsw (L1/L2/L3/L4)<br/>+ 1-bit scale_code + L2 异步预取"] --> M["Decode: 内联 PTX GEMV / MoE<br/>Wide64: 17-64 行切 Tensor Core GEMM"]
-        EN["NVMe MXFP4 Engram<br/>io_uring 异步批读 (136 B/row)"] --> M
-        M --> D["DSpark 推测解码 (3 层)<br/>+ CF-MLP 门控 + 认证式 LM Head"]
-    end
-    Ring --- Kernel
+flowchart TD
+    A["OpenAI API -> dsfront (Rust) -> Rank 0 调度器 (16 槽位 / 1M / CED)"]
+    B["4x DGX Spark 双轨 200G RoCE 环 (ibverbs CPU Proxy, 11.95 us AR)"]
+    C["权重 .dsw (L1-L4 + 1-bit scale_code + L2 预取)"]
+    D["NVMe MXFP4 Engram (io_uring, 136 B/row)"]
+    E["GB10 sm_121a 核函数: 内联 PTX GEMV/MoE + Wide64 GEMM"]
+    F["DSpark 推测解码 (3 层) + CF-MLP 门控 + 认证式 LM Head"]
+    A --> B
+    B --> E
+    C --> E
+    D --> E
+    E --> F
 ```
 
 1. **基于 `ibverbs` 与 CPU Proxy（代理线程）的环形集合通信**：单步 Decode（解码）包含 80 次 10 KB 级 All-Reduce。引擎绕过 NCCL，使用 RC QP（可靠连接队列对）与常驻 CPU Proxy 进行邻接转发，本集群实测 10 KB BF16 All-Reduce 延迟为 11.95 µs（80 次累计约 0.96 ms/步），100 万次随机校验错误字数为 0。
@@ -89,9 +92,9 @@ Top folded ue8m0 byte values:
   ue8m0=121:  41.206% (6,999,649,568)      # 99.906% 位于 {120, 121}
 ```
 
-由上述统计可知，在该 checkpoint 中，每个 32 元素块的有效缩放因子满足：
+由上述统计可知，在该 checkpoint 中，记 `weight_scale_2` 为 $s_2 = 2^{e_2}$，则每个 32 元素块的有效缩放因子满足：
 
-$$\text{scale}_{\text{eff}} = \text{ue4m3}(e, 0) \times \text{weight\_scale\_2} = 2^{(e - 7)} \times 2^{e_2} = 2^{(e - 7 + e_2)} \equiv \text{ue8m0}\big(e - 7 + e_2 + 127\big)$$
+$$s_{\mathrm{eff}} = \mathrm{ue4m3}(e, 0) \times s_2 = 2^{e - 7} \times 2^{e_2} = 2^{e - 7 + e_2} \equiv \mathrm{ue8m0}(e - 7 + e_2 + 127)$$
 
 这表明该版本 NVFP4 权重在数值上等价于原 32-element `ue8m0` MXFP4 权重向 NVFP4 容器格式的无损重封装。
 
@@ -99,11 +102,11 @@ $$\text{scale}_{\text{eff}} = \text{ue4m3}(e, 0) \times \text{weight\_scale\_2} 
 
 ```mermaid
 flowchart TD
-    IN["NVFP4 Checkpoint (.safetensors + Overlay)"] --> C["dsw_convert<br/>生成 L3 权重 + L4 ue4m3 scale + F32 ws2"]
-    C --> CHK{"dsw_fold_mxfp4 全量校验<br/>m==0 & s[2i]==s[2i+1] & pow2(ws2)?"}
-    CHK -->|"全部满足 (如 V4.1-Flash-1017-NVFP4)"| MX["无损折叠为 L3 ue8m0<br/>76.34 -> 72.38 GiB (-3.96 GiB/节点)<br/>加载时启用 1-bit scale_code (97.97%)"]
-    CHK -->|"存在不满足块 (一般非 2 幂 NVFP4 权重)"| NV["保留 L4，走原生 NVFP4 核函数路径<br/>sm_121a mxf4nvf4 + 动态行缩放"]
-    MX --> RUN["由 dsgb10_rank 统一加载"]
+    IN["NVFP4 Checkpoint (.safetensors + Overlay)"] --> C["dsw_convert (L3 权重 + L4 ue4m3 + F32 ws2)"]
+    C --> CHK["dsw_fold_mxfp4 校验: m=0, s[2i]=s[2i+1], pow2(ws2)"]
+    CHK -->|"全部满足"| MX["折叠为 L3 ue8m0 (72.38 GiB, 启用 1-bit scale_code)"]
+    CHK -->|"存在不满足块"| NV["保留 L4 (走 sm_121a mxf4nvf4 原生内核)"]
+    MX --> RUN["dsgb10_rank 统一加载运行"]
     NV --> RUN
 ```
 
@@ -118,7 +121,7 @@ flowchart TD
 为保证对一般 NVFP4 权重（含非 2 幂 `ue4m3` scale）的兼容性，本分支在 [`moe.cu`](ds41f-4xgx10-switchless/engine/kernels/moe.cu)、[`prefill.cu`](ds41f-4xgx10-switchless/engine/kernels/prefill.cu) 与 [`common.cuh`](ds41f-4xgx10-switchless/engine/kernels/common.cuh) 中实现了基于 `mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64` 的 Decode（1–8 行、16 行宽批）、`moe_rows` 与 Prefill（融合、非融合、分组）核函数，并配套单元测试 [`test_nvfp4_moe.cu`](ds41f-4xgx10-switchless/engine/kernels/tests/test_nvfp4_moe.cu)。
 
 #### 量化与多格式共存处理
-1. **激活行级动态缩放（`fp8_to_nvfp4`）**：对每行激活计算 $g_x = \max(\text{row\_amax}, 10^{-6}) / (6 \times 448)$，不依赖离线静态 `input_scale`。
+1. **激活行级动态缩放（`fp8_to_nvfp4`）**：记行内最大绝对值为 $a_{\max}$，对每行激活计算 $g_x = \max(a_{\max}, 10^{-6}) / (6 \times 448)$，不依赖离线静态 `input_scale`。
 2. **SwiGLU 中间态固定定标**：由于门控限幅使得 $|h| \le 100.0$，选用固定全局缩放 $g_h = 1/24$（表示上限 $6 \times 448 / 24 = 112.0 > 100.0$），可将中间结果直接写入现有 576 B 槽位（288 B `e2m1x2` + 36 B `ue4m3`），在 `moe_down` 写回前统一乘以 `rw * (1/24) * ws2_2[e]`。
 3. **主模型与草稿模型混合格式**：该 checkpoint 的 `mtp.0..2` DSpark 专家保持原生 MXFP4（`I8 + F8_E8M0`），因此在 `MoeWeights` 中通过 `is_nvfp4()` 按层分派，使两种格式可在同一执行路径中共存。
 
