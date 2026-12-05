@@ -31,6 +31,7 @@ constexpr size_t kCedX = 0, kCedY = kCedX + (size_t)kHcDim * 2, kCedYq = kCedY +
 // The MoE's down and combine run in column groups, and each group's reduce-scatter goes out on the
 // comm stream while the next group computes.
 constexpr int kColGroups = 4, kGroupCols = kDim / kColGroups;
+constexpr int kMaxColGroups = kDim / 128;  // supports DSGB10_PF_ACOMB=4,5,8,10,20,40
 constexpr int kRsBlocks = 8;  // blocks of a column group's reduce-scatter (the rest of the GPU keeps computing)
 constexpr int kCombRsBlocks = 32;  // blocks of 256 threads of the MoE's combine fused into its reduce-scatter
 
@@ -67,7 +68,7 @@ struct Prefill {
   float* iqw;
   void* moe_ws;
   cudaStream_t cs = nullptr;  // the reduce-scatters of the column groups (high priority)
-  cudaEvent_t ev_grp[kColGroups], ev_cs;
+  cudaEvent_t ev_grp[kMaxColGroups], ev_cs;
   int32_t* tok_h;  // pinned staging of the chunk's tokens
   // CED: this rank's records of the positions kept (its own rows of them), every rank's (the replay's
   // all-gather); per slot the position (-1: none) and the rank whose row it was; the end of the last

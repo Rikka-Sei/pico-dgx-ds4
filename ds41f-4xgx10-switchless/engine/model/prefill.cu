@@ -528,6 +528,25 @@ static const int* pf_rsb() {
   return b;
 }
 
+// DSGB10_PF_ACOMB=G (0: off, default; or a divisor of 40 such as 4, 5, 8, 10, 20):
+// atomic FP32 accumulation in moe_down + contiguous L2-discard reduce-scatter, eliminating w.dout.
+static int pf_acomb_groups() {
+  static int g = -1;
+  if (g < 0) {
+    g = 0;
+    if (const char* e = std::getenv("DSGB10_PF_ACOMB")) {
+      const int v = std::atoi(e);
+      if (v > 0) {
+        if (kDim % (128 * v) != 0 || v > kMaxColGroups)
+          die("DSGB10_PF_ACOMB=%d: must divide %d (e.g. 4, 5, 8, 10, 20)", v, kDim / 128);
+        g = v;
+        std::fprintf(stderr, "pf: atomic-combine down enabled (%d column groups of %d cols)\n", g, kDim / g);
+      }
+    }
+  }
+  return g;
+}
+
 void Model::Impl::ffn_p(int L, int M) {
   NVTX_RANGE("ffn L%02d", L);
   Prefill& p = *pf;
@@ -556,19 +575,26 @@ void Model::Impl::ffn_p(int L, int M) {
   // reduce-scatter by rows (fp32 sums in rank order, rounded to bf16) run as one kernel on the comm
   // stream under the next group's down; for chunks whose combine runs inside the down kernel
   // (moe_prefill_fuses), each group's fp32 outputs are reduce-scattered instead
+  const bool fuses = dsk::moe_prefill_fuses(M);
+  const int ag_n = (!fuses && !w.moe.is_nvfp4()) ? pf_acomb_groups() : 0;
   dsk::MoePCfg mc;
   mc.phases = 1 | 2 | 4;
+  mc.acomb = ag_n > 0;
   dsk::moe_prefill(p.yq, p.ys, M, p.ridx, p.rwts, kExperts, w.moe, p.moe_ws, p.ymoe, st, mc);
-  const bool fuses = dsk::moe_prefill_fuses(M);
-  for (int c = 0; c < kColGroups; ++c) {
-    mc.phases = fuses ? 8 | 16 : 8, mc.col0 = c * kGroupCols, mc.cols = kGroupCols;
+  const int ngrp = ag_n > 0 ? ag_n : kColGroups;
+  const int gcols = kDim / ngrp;
+  for (int c = 0; c < ngrp; ++c) {
+    mc.phases = fuses ? 8 | 16 : 8, mc.col0 = c * gcols, mc.cols = gcols;
+    mc.acomb = ag_n > 0, mc.acomb_slot = c;
     dsk::moe_prefill(p.yq, p.ys, M, p.ridx, p.rwts, kExperts, w.moe, p.moe_ws, p.ymoe, st, mc);
     cs_after(p, st, c);
     if (fuses)
-      comm::reduce_scatter_rows_f32(ch, p.ymoe + mc.col0, kDim, p.ysum + mc.col0, kDim, Q, kGroupCols, p.cs,
+      comm::reduce_scatter_rows_f32(ch, p.ymoe + mc.col0, kDim, p.ysum + mc.col0, kDim, Q, gcols, p.cs,
                                     pf_rsb()[2]);
+    else if (ag_n > 0)
+      dsk::moe_acomb_rs(ch, p.moe_ws, M, kExperts, Q, mc.col0, gcols, c, p.sub, kDim, p.cs, pf_rsb()[1]);
     else
-      dsk::moe_combine_rs(ch, p.moe_ws, M, kExperts, Q, mc.col0, kGroupCols, p.sub, kDim, p.cs, pf_rsb()[1]);
+      dsk::moe_combine_rs(ch, p.moe_ws, M, kExperts, Q, mc.col0, gcols, p.sub, kDim, p.cs, pf_rsb()[1]);
   }
   rs_join(p, st);
   if (n == 0) return;

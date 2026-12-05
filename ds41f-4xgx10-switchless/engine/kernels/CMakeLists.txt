@@ -20,6 +20,9 @@ target_link_libraries(test_kernels dsk_kernels)
 add_executable(test_nvfp4_moe tests/test_nvfp4_moe.cu)
 target_link_libraries(test_nvfp4_moe dsk_kernels)
 
+add_executable(test_acomb tests/test_acomb.cu)
+target_link_libraries(test_acomb dsk_kernels)
+
 add_executable(bench_kernels tests/bench_kernels.cu)
 target_link_libraries(bench_kernels dsk_kernels)
 

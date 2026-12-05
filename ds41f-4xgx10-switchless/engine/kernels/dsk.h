@@ -352,11 +352,15 @@ struct MoePCfg {
   int phases = 31;               // 1 bucketing, 2 shared expert, 4 routed up, 8 routed down, 16 combine
   cudaStream_t side = nullptr;   // if set, the shared expert's GEMMs run there, beside the routed experts
   int col0 = 0, cols = 0;        // down and combine: output columns [col0, col0 + cols) (0: all), multiples of 128
+  bool acomb = false;            // atomic fp32 accumulation in down (aliased into dout[acomb_slot], no dout write)
+  int acomb_slot = 0;            // disjoint fp32 slice index [0, kDim/cols) inside ws.dout
 };
 void moe_prefill(const uint8_t* xq, const uint8_t* xs, int M, const int* idx, const float* wts, int E,
                  const MoeWeights& w, void* ws, float* y, cudaStream_t st, MoePCfg cfg = MoePCfg{});
 // Whether moe_prefill runs the combine inside the down kernel at M rows (outputs kept in L2).
 bool moe_prefill_fuses(int M);
+// Pointer to the fp32 accumulator slice [M][cols] written by moe_prefill(..., acomb=true, acomb_slot=slot).
+float* moe_acomb_buf(void* ws, int M, int E, int cols, int slot);
 // For chunks it does not fuse: the combine of output columns [col0, col0 + cols) (multiples of 128;
 // down done for them) fused into their reduce-scatter by rows over the ring. Rank k gets rows
 // [k rq, (k + 1) rq) (rows past M count as zeros): the four ranks' sums added in rank order and
@@ -365,6 +369,10 @@ bool moe_prefill_fuses(int M);
 // memory. One kernel of `blocks` blocks of 256 threads on st, every rank in the same order.
 void moe_combine_rs(const comm::DevChannel& ch, void* ws, int M, int E, int rq, int col0, int cols,
                     __nv_bfloat16* out, size_t ld_out, cudaStream_t st, int blocks = 32);
+// Reduce-scatter of an acomb fp32 accumulator slice [M][cols] (already summed with shout in down),
+// discarding each L2 cache line after copy so dirty accumulator lines avoid DRAM write-back.
+void moe_acomb_rs(const comm::DevChannel& ch, void* ws, int M, int E, int rq, int col0, int cols, int slot,
+                  __nv_bfloat16* out, size_t ld_out, cudaStream_t st, int blocks = 32);
 
 // ---- the decode step's L2 prefetch (l2pf.cu) ------------------------------------------------------
 // While a collective, or the attention, leaves DRAM idle, a side stream prefetches into L2 the weights the
