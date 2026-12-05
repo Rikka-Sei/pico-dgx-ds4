@@ -207,6 +207,11 @@ void router_topk_oea(const float* logits, const float* bias, int M, int E, int* 
 void tile_fp4(const uint8_t* w, const uint8_t* s, uint8_t* wt, uint8_t* st, int N, int K, cudaStream_t stream);
 void tile_nvfp4_scales(const uint8_t* s, uint8_t* st, int N, int K, cudaStream_t stream);
 
+// Convert FP8 E4M3 activations (xq [M][K], xs [M][K/32] ue8m0) to dynamic per-row NVFP4
+// (xq4 [M][K/2] e2m1x2, xs4 [M][K/16] ue4m3, xgs [M] fp32 global scale = row_amax / (6 * 448)).
+void fp8_to_nvfp4(const uint8_t* xq, const uint8_t* xs, int M, int K, uint8_t* xq4, uint8_t* xs4, float* xgs,
+                  cudaStream_t st, bool pdl = true);
+
 // The 1-bit code of a tiled (L3) expert scale tensor, made at load time by scale_code: nearly every
 // block scale of a layer's experts is one of two neighbours {b, b + 1}, so per 32-scale group (a tile's
 // step: the 32 bytes one warp-step reads) a 32-bit word holds them, bit 8j + g for byte j of group g's
@@ -236,6 +241,9 @@ struct MoeWeights {
   const uint8_t *w1, *s1, *w3, *s3, *w2, *s2;
   const uint8_t *sh_w1, *sh_s1, *sh_w3, *sh_s3, *sh_w2, *sh_s2;
   ScaleCode c1{}, c3{}, c2{};
+  // NVFP4 routed experts (non-null = NVFP4 mode: s1/s3/s2 are L4-tiled ue4m3, ws2_* are [E] fp32 weight_scale_2).
+  const float *ws2_1 = nullptr, *ws2_3 = nullptr, *ws2_2 = nullptr;
+  bool is_nvfp4() const { return ws2_1 != nullptr; }
 };
 
 struct MoeCfg {

@@ -32,6 +32,39 @@ __device__ __forceinline__ void mma_e4m3_e2m1(float d[4], uint32_t a0, uint32_t 
         "r"(sfb), "h"((uint16_t)0), "h"((uint16_t)0));
 }
 
+// D += A(16x64, e2m1) * B(64x8, e2m1), four ue4m3 block-16 scales per row of A and per col of B (NVFP4).
+// Lane (g = lane>>2, t = lane&3): a0/a2 = A[g][8t.. / 32+8t..], a1/a3 = A[g+8][..]; b0/b1 = B[col g][8t.. / 32+8t..];
+// sfa = 4 ue4m3 bytes of A row (g + 8*(lane&1)), sfb = 4 ue4m3 bytes of B col g.
+__device__ __forceinline__ void mma_nvfp4(float d[4], uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+                                          uint32_t b0, uint32_t b1, uint32_t sfa, uint32_t sfb) {
+  asm volatile(
+      "mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64.row.col.f32.e2m1.e2m1.f32.ue4m3 "
+      "{%0,%1,%2,%3},{%4,%5,%6,%7},{%8,%9},{%0,%1,%2,%3},%10,{0,0},%11,{0,0};\n"
+      : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+      : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1), "r"(sfa), "r"(sfb));
+}
+
+// Pack two fp32 values into one e2m1x2 byte (lo in bits 3:0, hi in bits 7:4), round-to-nearest-even with saturation.
+__device__ __forceinline__ uint32_t cvt_f32x2_to_e2m1x2(float lo, float hi) {
+  uint32_t r;
+  asm("{ .reg .b8 b;\n cvt.rn.satfinite.e2m1x2.f32 b, %1, %2;\n mov.b32 %0, {b, 0, 0, 0};\n}"
+      : "=r"(r)
+      : "f"(hi), "f"(lo));
+  return r;
+}
+
+// Positive fp32 scalar -> ue4m3 byte (clamped to [0, 448], sign bit cleared) and decoded fp32 value.
+__device__ __forceinline__ uint8_t f32_to_ue4m3(float x) {
+  float c = fminf(fmaxf(x, 0.0f), 448.0f);
+  __nv_fp8_storage_t s = __nv_cvt_float_to_fp8(c, __NV_SATFINITE, __NV_E4M3);
+  return (uint8_t)(s & 0x7Fu);
+}
+
+__device__ __forceinline__ float ue4m3_to_f32(uint8_t s) {
+  __half_raw h = __nv_cvt_fp8_to_halfraw((__nv_fp8_storage_t)(s & 0x7Fu), __NV_E4M3);
+  return __half2float(*reinterpret_cast<const __half*>(&h));
+}
+
 // D += A(16x16, bf16) * B(16x8, bf16). a0 = A[g][2t,2t+1], a1 = A[g+8][..], a2 = A[g][2t+8,2t+9],
 // a3 = A[g+8][..]; b0 = B[col g][2t,2t+1], b1 = B[col g][2t+8,2t+9].
 __device__ __forceinline__ void mma_bf16(float d[4], uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,

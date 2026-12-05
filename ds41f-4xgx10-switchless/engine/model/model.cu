@@ -464,29 +464,54 @@ void Model::Impl::bind(dsw::WeightFile& wf, comm::Ring& ring) {
     {
       dsk::MoeWeights& m = w.moe;
       const std::string e = p + "ffn.experts.";
+      const bool nvfp4 = wf.find(e + "w1.weight_scale") != nullptr;
       uint8_t* w1 = need(e + "w1.weight", DType::E2M1X2, {kExperts, kInterPart, kDim / 2});
-      uint8_t* s1 = need(e + "w1.scale", DType::F8_E8M0, {kExperts, kInterPart, kDim / 32});
       uint8_t* w3 = need(e + "w3.weight", DType::E2M1X2, {kExperts, kInterPart, kDim / 2});
-      uint8_t* s3 = need(e + "w3.scale", DType::F8_E8M0, {kExperts, kInterPart, kDim / 32});
       uint8_t* w2 = need(e + "w2.weight", DType::E2M1X2, {kExperts, kDim, kInterPart / 2});
-      uint8_t* s2 = need(e + "w2.scale", DType::F8_E8M0, {kExperts, kDim, kInterPart / 32});
-      tile4(e + "w1", w1, s1, kExperts * kInterPart, kDim);
-      tile4(e + "w3", w3, s3, kExperts * kInterPart, kDim);
-      tile4(e + "w2", w2, s2, kExperts * kDim, kInterPart);
-      m.w1 = w1, m.s1 = s1, m.w3 = w3, m.s3 = s3, m.w2 = w2, m.s2 = s2;
-      // the scales' 1-bit codes (dsk::scale_code), which the decode and prefill MoE kernels read; the codes'
-      // raw groups read the scales themselves, which stay
-      const size_t n13 = dsk::scale_code_words(kExperts, kInterPart, kDim / 32);
-      const size_t n2 = dsk::scale_code_words(kExperts, kDim, kInterPart / 32);
-      uint32_t* code = dalloc<uint32_t>(2 * n13 + n2);
-      int b1, b3, b2;
-      code_share += dsk::scale_code(s1, kExperts, kInterPart, kDim / 32, code, &b1, st) / 3;  // as many groups each
-      code_share += dsk::scale_code(s3, kExperts, kInterPart, kDim / 32, code + n13, &b3, st) / 3;
-      code_share += dsk::scale_code(s2, kExperts, kDim, kInterPart / 32, code + 2 * n13, &b2, st) / 3;
-      m.c1 = {code, (uint32_t)b1 * 0x01010101u};
-      m.c3 = {code + n13, (uint32_t)b3 * 0x01010101u};
-      m.c2 = {code + 2 * n13, (uint32_t)b2 * 0x01010101u};
-      code_bytes += (2 * n13 + n2) * 4;
+      if (nvfp4) {
+        uint8_t* s1 = need(e + "w1.weight_scale", DType::F8_E4M3, {kExperts, kInterPart, kDim / 16});
+        uint8_t* s3 = need(e + "w3.weight_scale", DType::F8_E4M3, {kExperts, kInterPart, kDim / 16});
+        uint8_t* s2 = need(e + "w2.weight_scale", DType::F8_E4M3, {kExperts, kDim, kInterPart / 16});
+        auto tile4_nv = [&](const std::string& n, uint8_t* sp, int N, int K) {
+          const Layout lw_ = layout(n + ".weight"), ls_ = layout(n + ".weight_scale");
+          if (lw_ != Layout::L3) die("weights: %s.weight is %s, expected L3", n.c_str(), dsw::layout_name(lw_));
+          if (ls_ == Layout::L4) return;
+          if (ls_ != Layout::Natural)
+            die("weights: %s.weight_scale is %s, expected L4", n.c_str(), dsw::layout_name(ls_));
+          const size_t sb = (size_t)N * (K / 16);
+          grow(sb);
+          dsk::tile_nvfp4_scales(sp, scratch, N, K, st);
+          CUDA_CHECK(cudaMemcpyAsync(sp, scratch, sb, cudaMemcpyDeviceToDevice, st));
+        };
+        tile4_nv(e + "w1", s1, kExperts * kInterPart, kDim);
+        tile4_nv(e + "w3", s3, kExperts * kInterPart, kDim);
+        tile4_nv(e + "w2", s2, kExperts * kDim, kInterPart);
+        m.w1 = w1, m.s1 = s1, m.w3 = w3, m.s3 = s3, m.w2 = w2, m.s2 = s2;
+        m.ws2_1 = reinterpret_cast<const float*>(need(e + "w1.weight_scale_2", DType::F32, {kExperts}));
+        m.ws2_3 = reinterpret_cast<const float*>(need(e + "w3.weight_scale_2", DType::F32, {kExperts}));
+        m.ws2_2 = reinterpret_cast<const float*>(need(e + "w2.weight_scale_2", DType::F32, {kExperts}));
+      } else {
+        uint8_t* s1 = need(e + "w1.scale", DType::F8_E8M0, {kExperts, kInterPart, kDim / 32});
+        uint8_t* s3 = need(e + "w3.scale", DType::F8_E8M0, {kExperts, kInterPart, kDim / 32});
+        uint8_t* s2 = need(e + "w2.scale", DType::F8_E8M0, {kExperts, kDim, kInterPart / 32});
+        tile4(e + "w1", w1, s1, kExperts * kInterPart, kDim);
+        tile4(e + "w3", w3, s3, kExperts * kInterPart, kDim);
+        tile4(e + "w2", w2, s2, kExperts * kDim, kInterPart);
+        m.w1 = w1, m.s1 = s1, m.w3 = w3, m.s3 = s3, m.w2 = w2, m.s2 = s2;
+        // the scales' 1-bit codes (dsk::scale_code), which the decode and prefill MoE kernels read; the codes'
+        // raw groups read the scales themselves, which stay
+        const size_t n13 = dsk::scale_code_words(kExperts, kInterPart, kDim / 32);
+        const size_t n2 = dsk::scale_code_words(kExperts, kDim, kInterPart / 32);
+        uint32_t* code = dalloc<uint32_t>(2 * n13 + n2);
+        int b1, b3, b2;
+        code_share += dsk::scale_code(s1, kExperts, kInterPart, kDim / 32, code, &b1, st) / 3;  // as many groups each
+        code_share += dsk::scale_code(s3, kExperts, kInterPart, kDim / 32, code + n13, &b3, st) / 3;
+        code_share += dsk::scale_code(s2, kExperts, kDim, kInterPart / 32, code + 2 * n13, &b2, st) / 3;
+        m.c1 = {code, (uint32_t)b1 * 0x01010101u};
+        m.c3 = {code + n13, (uint32_t)b3 * 0x01010101u};
+        m.c2 = {code + 2 * n13, (uint32_t)b2 * 0x01010101u};
+        code_bytes += (2 * n13 + n2) * 4;
+      }
       f8("ffn.shared_experts.w1", kInterPart, kDim, &m.sh_w1, &m.sh_s1);
       f8("ffn.shared_experts.w3", kInterPart, kDim, &m.sh_w3, &m.sh_s3);
       f8("ffn.shared_experts.w2", kDim, kInterPart, &m.sh_w2, &m.sh_s2);
@@ -529,9 +554,13 @@ void Model::Impl::bind(dsw::WeightFile& wf, comm::Ring& ring) {
   scratch = nullptr;
   scratch_bytes = 0;
   if (hc_local) CUDA_CHECK(cudaFree(hc_local));
-  if (opt.n_layers > opt.first_layer)
-    std::printf("moe: the experts' scale codes, %.1f MiB: %.2f %% of their 32-scale groups coded\n", code_bytes / 1048576.0,
-                100 * code_share / (opt.n_layers - opt.first_layer));
+  if (opt.n_layers > opt.first_layer) {
+    if (code_bytes)
+      std::printf("moe: the experts' scale codes, %.1f MiB: %.2f %% of their 32-scale groups coded\n",
+                  code_bytes / 1048576.0, 100 * code_share / (opt.n_layers - opt.first_layer));
+    else
+      std::printf("moe: NVFP4 routed experts bound (scale_vec::4X ue4m3)\n");
+  }
   bound = true;
 }
 
