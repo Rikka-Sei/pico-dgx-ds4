@@ -58,5 +58,5 @@
   <rect x="255" y="412" width="159" height="20" fill="#525252"/>
   <text x="681" y="427" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="16" font-weight="700">64.0</text>
   <text x="751" y="427" fill="#858585" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">SGLang TP4 参考基线</text>
-  <text x="60" y="466" fill="#707070" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13">冷 Prefill 实测：10,957–10,989 tok/s（56K–80K，DSGB10_PF_ACOMB=10；同集群 TensorFold 4,365 tok/s 的 2.52×）</text>
+  <text x="60" y="466" fill="#707070" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13">冷 Prefill 实测：11,227–11,303 tok/s（56K–80K，ACOMB=10 + OVERLAP=7；同集群 TensorFold 4,365 tok/s 的 2.59×）</text>
 </svg>

@@ -7,7 +7,8 @@
 | 编号 | 报告 | 类型 | 状态 | 核心结论 |
 |---|---|---|---|---|
 | 01 | [NVFP4 权重 Scale 分布分析与无损折叠为原生 MXFP4](01-nvfp4-mxfp4-folding.md) | 权重格式 / 带宽优化 | 已验证并合入 | 全量 46,080 张量（169.87 亿块）0 例外折叠，每节点省 3.96 GiB 显存并激活 97.97% 1-bit `scale_code` |
-| 02 | [Prefill FFN `moe_down` 片上原子累加与 `combine-RS` 融合（`DSGB10_PF_ACOMB`）](02-prefill-fused-acomb.md) | 无损系统架构优化 | 已验证并合入（默认关闭，可选开启） | 单机 `M=8192` 降耗 31.6%（`rel_L2=3.04e-10`），4 节点端到端 12K 贪心 100% 一致、80K 冷预填充达 10,989 tok/s（+1.2% ~ +2.2%） |
+| 02 | [Prefill FFN `moe_down` 片上原子累加与 `combine-RS` 融合（`DSGB10_PF_ACOMB`）](02-prefill-fused-acomb.md) | 无损系统架构优化 | 已验证并合入（默认关闭，可选开启） | 单机 `M=8192` 降耗 31.6%（`rel_L2=3.04e-10`），4 节点端到端 12K 贪心 100% 一致、80K 冷预填充达 10,989 tok/s |
+| 03 | [基于 `nsys` 单层剖面的 Prefill 无损通信-计算重叠流水（`DSGB10_PF_OVERLAP`）](03-prefill-comm-overlap.md) | 无损系统架构优化 | 已验证并合入（默认关闭，可选开启） | 消除 `allgather/alltoall` 25% 自拷贝并三段重叠计算，单机 4,194 万元素 0 比特差异，80K 冷预填充达 11,303 tok/s（累计 +4.1% ~ +4.9%） |
 
 ## 跨 Commit 实测演进台账
 
@@ -15,4 +16,5 @@
 |---|---|---:|---:|---:|---:|---:|
 | `b5ae43e` | NVFP4 `Layout::L4` + `sm_121a` 原生内核（4 槽位） | 84.5 tok/s | 112.0 tok/s | 141.1 tok/s | — | 10,313 / 10,528 tok/s |
 | `8ed6cbf` | `dsw_fold_mxfp4` 无损折叠 + v2.8 参数（16 槽位 / 1M） | 86.6 tok/s | 153.0 tok/s | 237.1 tok/s | 404.3 / 460.9 tok/s | 10,797 / 10,861 tok/s |
-| `889f693` | Prefill FFN 无损 `DSGB10_PF_ACOMB=10` 原子累加融合 | 86.6 tok/s | 153.0 tok/s | 237.1 tok/s | 404.3 / 460.9 tok/s | **10,957 / 10,989 tok/s** |
+| `889f693` | Prefill FFN 无损 `DSGB10_PF_ACOMB=10` 原子累加融合 | 86.6 tok/s | 153.0 tok/s | 237.1 tok/s | 404.3 / 460.9 tok/s | 10,957 / 10,989 tok/s |
+| `6c5a9ab` | Prefill 无损双流通信-计算重叠 `DSGB10_PF_OVERLAP=7` | 86.6 tok/s | 153.0 tok/s | 237.1 tok/s | 404.3 / 460.9 tok/s | **11,227 / 11,303 tok/s** |

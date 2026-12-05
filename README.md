@@ -30,12 +30,12 @@
 | **8 路并发（`distinct 8`）** | — | — | 345 tok/s | **335.5 tok/s** |
 | **16 路并发（`distinct 16`）** | — | — | 413 tok/s | **404.3 tok/s** |
 | **16 路并发（`copies 16`）** | — | — | 441 tok/s | **460.9 tok/s** |
-| **冷 Prefill（预填充，56K–80K）** | 4,365 tok/s | 10,313–10,528 tok/s | 10,800 tok/s | **10,957–10,989 tok/s** |
+| **冷 Prefill（预填充，56K–80K）** | 4,365 tok/s | 10,313–10,528 tok/s | 10,800 tok/s | **11,227–11,303 tok/s** |
 | **10 KB BF16 All-Reduce（全归约）** | — | 11.95 µs | 9.9 / 12.3 µs | **11.95 µs** |
 | **6-row DSpark 验证步** | — | 34.8–35.9 ms | 34.8 ms | **32.85–33.70 ms** |
 | **单节点权重 / 上下文 / 槽位** | ~90 GiB | 76.34 GiB / 256K / 4 | 72.38 GiB / 1M / 16 | **72.38 GiB / 1M / 16** |
 
-> 表注：原仓基线列中 10 KB All-Reduce 分别为交换机直连（9.9 µs）与直连环（12.3 µs）；本分支 80 次 All-Reduce 累计 0.96 ms/步，4 路并发较未折叠初版提升 68%，冷 Prefill 开启无损 `DSGB10_PF_ACOMB=10` 后 56K–80K 达 10,957–10,989 tok/s（关闭时同口径 48.9K 为 10,429 tok/s、56K–80K 为 10,797–10,861 tok/s，约为同集群 TensorFold 的 2.4–2.5×），服务冷启动耗时 12 s。
+> 表注：原仓基线列中 10 KB All-Reduce 分别为交换机直连（9.9 µs）与直连环（12.3 µs）；本分支 80 次 All-Reduce 累计 0.96 ms/步，4 路并发较未折叠初版提升 68%，冷 Prefill 开启无损 `DSGB10_PF_ACOMB=10` 与 `DSGB10_PF_OVERLAP=7` 后 56K–80K 达 11,227–11,303 tok/s（仅开启逐比特确定性的 `OVERLAP=7` 为 11,075–11,153 tok/s，关闭全部新增开关时为 10,797–10,861 tok/s，达同集群 TensorFold 的 2.59×），服务冷启动耗时 12 s。
 
 ---
 
@@ -62,7 +62,7 @@ flowchart TD
 
 1. **基于 `ibverbs` 与 CPU Proxy（代理线程）的环形集合通信**：单步 Decode（解码）包含 80 次 10 KB 级 All-Reduce。引擎绕过 NCCL，使用 RC QP（可靠连接队列对）与常驻 CPU Proxy 进行邻接转发，本集群实测 10 KB BF16 All-Reduce 延迟为 11.95 µs（80 次累计约 0.96 ms/步），100 万次随机校验错误字数为 0。
 2. **面向 235 GB/s 带宽上限的权重排布与压缩**：权重离线转为与核函数访存模式对齐的分块内存布局（tiled layout，按张量类型记为 `L1/L2/L3/L4`），对 MoE（混合专家模型）缩放因子采用 1-bit `scale_code`（缩放因子编码）无损压缩，对 LM Head（语言模型输出头）指数位做压缩编码，并利用辅助流在通信间隙执行 L2 预取。
-3. **CED（因果编码-解码）预填充路径**：前 20 层编码器处理完整输入，后 20 层解码器仅对末尾 128 个 token 回放 SWA（滑动窗口注意力）窗口，结合序列并行（sequence parallelism）、通信掩盖与本分支新增的无损 `DSGB10_PF_ACOMB=10` 片上原子累加路径，本集群 56K–80K token 冷 Prefill 实测吞吐达 10,957–10,989 tok/s（12K 提速 2.2%，56K–80K 提速 1.2%–1.5%）。
+3. **CED（因果编码-解码）预填充路径**：前 20 层编码器处理完整输入，后 20 层解码器仅对末尾 128 个 token 回放 SWA（滑动窗口注意力）窗口，结合序列并行（sequence parallelism）与本分支新增的两项可选无损优化（`DSGB10_PF_ACOMB=10` 片上原子累加 + `DSGB10_PF_OVERLAP=7` 双流通信-计算重叠），本集群 56K–80K token 冷 Prefill 实测吞吐达 11,227–11,303 tok/s（较原基线累计提速 4.0%–4.9%）。
 4. **DSpark 推测解码（speculative decoding）与 Wide64（宽步执行）**：单流场景依赖模型自带的 3 层 DSpark 草稿头单步验证多个 token；多流场景下，当单步合并行数达到 17–64 行时，切换至 Tensor Core GEMM（通用矩阵乘法，`moe_prefill`），以提高被加载专家的批内复用率。
 
 ---
@@ -75,6 +75,7 @@ flowchart TD
 |---|---|---|---|
 | [报告 01](reports/01-nvfp4-mxfp4-folding.md) | NVFP4 权重 Scale 分布分析与无损折叠为原生 MXFP4 | 权重格式 / 带宽 | 全量 46,080 张量（169.87 亿块）0 例外折叠，每节点省 3.96 GiB 并激活 97.97% 1-bit `scale_code` |
 | [报告 02](reports/02-prefill-fused-acomb.md) | Prefill FFN `moe_down` 片上原子累加与 `combine-RS` 融合（`DSGB10_PF_ACOMB`） | 无损系统架构 | 单机 `M=8192` 降耗 31.6%（`rel_L2=3.04e-10`），4 节点端到端 12K 贪心 100% 一致、80K 冷预填充达 10,989 tok/s |
+| [报告 03](reports/03-prefill-comm-overlap.md) | 基于 `nsys` 剖面的 Prefill 双流通信-计算重叠与 `scale_code` 扩展（`DSGB10_PF_OVERLAP`） | 无损系统架构 | 消除 `allgather/alltoall` 25% 自拷贝并三段重叠计算，单机 4,194 万元素 0 比特差异，80K 冷预填充达 11,303 tok/s |
 
 ### 3.1 权重 Scale 分布分析与 NVFP4 → MXFP4 折叠
 
@@ -182,6 +183,15 @@ flowchart TD
 - **实现机制**：复用 `w.dout` 切分 $G$ 个互不重叠的连续 FP32 累加切片 `acc[c]`；每列组由 `k_init_acc` 将共享专家输出 `w.shout` 写入 `acc[c]` 预热 L2，随后 `k_moe_down_g<..., ACOMB=true>` 复用 `sgrp`（0 额外共享内存）按 128 列 100% 合并访存执行非阻塞 FP32 `atomicAdd`（`pol_h` 切换为 `L2::evict_first` 避免 28.3 MiB 的 `a.hq` 挤出 `acc`），最后由通信流 `k_moe_acomb_rs`（默认 32 blocks）连续读取并执行 `discard.global.L2` 阻止脏行回写 DRAM。
 - **无损等价证明**：每个专家输出在累加前保持与基线一致的 BF16 舍入，仅改变 7 项 FP32 求和顺序，受 Higham 误差界约束（$\le 2\gamma_6 \sum |x_i| \approx 3.58 \times 10^{-7}$，远小于 BF16 单位舍入误差 $3.91 \times 10^{-3}$）。独立单元测试 [`test_acomb.cu`](ds41f-4xgx10-switchless/engine/kernels/tests/test_acomb.cu) 在 `M = 8192`（4,194 万元素）实测 `cos_sim = 1.0000000000`、`rel_L2 = 3.04e-10`、转 BF16 后 99.999998% 逐比特一致（仅 1 个中点边界元素差 1 ULP）；4 节点 12,029 token 长上下文贪心解码输出 SHA-256（`a81073e6154f9522`）100% 逐字符一致。
 - **实测对比**：单机 `moe_down + combine` 在 `M = 4096` 提速 38.0%（`5.954 → 3.689 ms`），`M = 8192` 提速 31.6%（`9.087 → 6.211 ms`）；4 节点端到端冷 Prefill 配对 A/B 下，开启 `--setenv DSGB10_PF_ACOMB=10` 后 12K 提速 2.2%（`1153.0 → 1128.3 ms`）、56.3K 提速 1.5%（`10,797 → 10,957 tok/s`）、80.4K 提速 1.2%（`10,861 → 10,989 tok/s`）。完整推导、GB10 L2 容量分析与多组对照实验见 [实验报告 02](reports/02-prefill-fused-acomb.md)。
+
+---
+
+### 3.6 无损 Prefill 双流通信-计算重叠流水（`DSGB10_PF_OVERLAP`）
+
+通过 `nsys` 对稳态 8,192 行层（`33.81 ms/层`）做逐流对齐，定位到主流阻塞 `allgather_multi`（`3.39 ms/层`）与等待 `alltoall_rows`（`1.09 ms/层` 空转）合计暴露 `4.48 ms/层`。本分支在 [`collectives.cu`](ds41f-4xgx10-switchless/engine/comm/collectives.cu) 与 [`prefill.cu`（model）](ds41f-4xgx10-switchless/engine/model/prefill.cu) 中新增位掩码开关 `DSGB10_PF_OVERLAP=0|1|2|4|7`（默认 `0` 关闭，另含 `k_moe_down_g` 1-bit `scale_code` 开关 `DSGB10_PF_DOWN_CS=0|1`）：
+
+- **三段重叠机制**：为原位 `allgather_multi` 与 `alltoall_rows` 增加 `skip_self=true` 消除 `25%` 本节点冗余自拷贝，并将（Bit 1）FFN `yq/ys` 跨节点收集与门控 + 本节点共享专家分片重叠、（Bit 2）Attention 远端分片 `wo_a` 先行计算使 `alltoall_rows` 与本节点 `wo_a + wob` 重叠、（Bit 4）Attention `qa/kvx` 收集与压缩器投影及本节点 `wq_b` 重叠。
+- **逐比特确定性等价**：所有行切分算子在 `n = 2048` 下保持完全相同的 `K` 维归约树与舍入点，单机 4,194 万个 FP32 元素实测 `bit_diffs = 0`（100% 逐比特一致）。即使保持 `DSGB10_PF_ACOMB=0`（纯逐比特确定性），单开 `DSGB10_PF_OVERLAP=7` 即可将 80.4K 冷 Prefill 提至 `11,153 tok/s`；与 `ACOMB=10` 叠加后达 **`11,227–11,303 tok/s`**（56.3K `layers 0-19` 降至 `4,914 ms`，累计提速 4.0%–4.9%）。详见 [实验报告 03](reports/03-prefill-comm-overlap.md)。
 
 ---
 
@@ -293,7 +303,7 @@ DSGB10_ENGINE_ARGS="--max-ctx 1048576 --slots 16 --big-slots 4 \
   --setenv DSGB10_CERT=1 \
   --setenv DSGB10_WIDE_SH=1 --setenv DSGB10_WIDE_AR=2 \
   --setenv DSGB10_L2PF=d:d0=50,da=40,db=60,dh=35/c2:plan=wqa+wqb+woa+wob+gate+sh13+sh2,u1=wob,u2=wob,u3=wob,u4=sh2,w1=110,w2=50,w3=20,w3i=40,w4=60 \
-  --setenv DSGB10_PF_TUNE=hc,small,down --setenv DSGB10_PF_ACOMB=10 \
+  --setenv DSGB10_PF_TUNE=hc,small,down --setenv DSGB10_PF_ACOMB=10 --setenv DSGB10_PF_OVERLAP=7 \
   --setenv DSGB10_DRAFT_MAX=7 --setenv DSGB10_DRAFT_DYN=5 \
   --setenv DSGB10_REUSE_EXACT=1 --setenv DSGB10_HEADG=2 \
   --setenv DSGB10_GSAMPLE=1 --setenv DSGB10_GCOUPLE=0.8 \
@@ -319,7 +329,7 @@ DSGB10_KEY_FILE="$BASE/api-key" DSGB10_MODEL="DeepSeek-V4.1-Flash-1017" \
 - **底层引擎、RoCE 环、核心核函数与草稿框架**：Andy Shu / [blaesus/dsgx10](https://github.com/blaesus/dsgx10)（MIT）
 - **多用户并发、1M 上下文、Wide64 宽步与 Stack4/v2 优化**：Pico / [Picom-code/pico-dgx-ds4](https://github.com/Picom-code/pico-dgx-ds4)（MIT）
 - **模型、DSpark 架构与多模态 PR**：DeepSeek、MiaAI-Lab
-- **本分支新增工作**：NVFP4 `Layout::L4` 转换/校验器、`sm_121a` 原生 NVFP4 MoE 内核与单元测试、MXFP4 Engram 适配、Safetensors Overlay 机制、`dsw_fold_mxfp4` 零损折叠工具、无损 Prefill `DSGB10_PF_ACOMB` 原子累加融合路径及 4× DGX Spark 无交换机双轨 `/31` 环实测调优与实验报告（[`reports/`](reports/README.md)）。
+- **本分支新增工作**：NVFP4 `Layout::L4` 转换/校验器、`sm_121a` 原生 NVFP4 MoE 内核与单元测试、MXFP4 Engram 适配、Safetensors Overlay 机制、`dsw_fold_mxfp4` 零损折叠工具、无损 Prefill `DSGB10_PF_ACOMB` 原子累加与 `DSGB10_PF_OVERLAP` 双流重叠路径，以及 4× DGX Spark 无交换机双轨 `/31` 环实测调优与实验报告（[`reports/`](reports/README.md)）。
 
 本项目继续沿用 MIT 协议（详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)），不包含任何模型权重。
 
