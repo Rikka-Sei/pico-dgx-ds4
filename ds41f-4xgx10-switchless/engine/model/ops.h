@@ -25,7 +25,7 @@ enum : int32_t { kSpecOff = 0, kSpecGiven = 1, kSpecVerify = 2 };
 // - kGateMarginal: draft j while survival[j - 1] >= thresh * (step_ms[j] - step_ms[j - 1]), thresh then
 //   being the tokens per ms of the steps so far.
 enum : int32_t { kGateThresh = 0, kGateRatio = 1, kGateMarginal = 2 };
-constexpr int kMaxSess = 16;  // sessions in a step, at most (docs/batching.md, B2; wide64: no longer kMaxRows)
+constexpr int kMaxSess = 64;  // sessions in a step, at most (docs/batching.md, B2; wide128: up to 64 slots)
 // The runner's kernels whose launch geometry holds the rows (sample's grid and posted bytes, fused.cu's block
 // sizes) launch as they did before B4 up to kLowRows rows, and sized for kMaxRows past them (as dsk's
 // row_budget): a step of at most 8 rows runs the kernels and launches it ran.
@@ -123,8 +123,9 @@ enum : uint32_t { kSampApprox = 1 };
 // One step's result in pinned memory (a ring of kOutSlots, by StepIn::step), the same on every rank. Its
 // rows are the step's, up to kMaxRows (a batch step's) or kMaxSessRows (one session's).
 struct SampleOut {
-  uint32_t seq;  // StepIn::step + 1, written last
-  uint32_t ctl;  // rank 0's control word as the step read it
+  uint32_t seq;    // StepIn::step + 1, written last
+  uint32_t pause;  // rank 0's batch pause flag as the step read it
+  uint64_t ctl;    // rank 0's 64-bit cancel word as the step read it
   int32_t rows;  // rows of row[]: the step's rows; a verify step's: the tokens it emits (accepted drafts,
                  // then the token after them), row[j] and top_*[j] from row j's distribution
   int32_t n_top;  // the most top logprobs of any session; row r has its own session's n_top
@@ -173,7 +174,7 @@ struct SpecState {
 // max_rows (kLowRows or kMaxRows, row_budget): the grid, a block per row, and the bytes each rank posts; the
 // step's rows must not exceed it (a captured launch serves every step of its graph: the one-session spec graph's
 // kLowRows, a batch graph's kMaxRows).
-void sample(const comm::DevChannel& ch, const float* logits, int vocab0, const StepIn* in, const uint32_t* ctl,
+void sample(const comm::DevChannel& ch, const float* logits, int vocab0, const StepIn* in, const uint64_t* ctl,
             SampleOut* outs, int32_t* fb, uint32_t* counter, cudaStream_t s, SpecState* ss = nullptr,
             int max_rows = kDecodeRows);
 

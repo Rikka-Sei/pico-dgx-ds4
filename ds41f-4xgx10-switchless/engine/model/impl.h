@@ -162,7 +162,7 @@ struct Model::Impl {
   uint32_t* in_ctr;          // device: steps started (step_in's slot)
   int32_t* fb;               // device [kMaxRows]: the last step's sampled tokens
   ops::SampleOut* out_h;     // pinned ring [kOutSlots]
-  uint32_t* ctl_h;           // pinned: rank 0's control word
+  uint64_t* ctl_h;           // pinned [2]: rank 0's 64-bit cancel word + pause flag
   uint32_t* samp_ctr;        // device: the sampler's completion count
   uint64_t n_steps = 0;      // launched
   int pos_stride = 1;        // Model::set_pos_stride (bench)

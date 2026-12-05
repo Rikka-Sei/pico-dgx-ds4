@@ -633,10 +633,10 @@ std::vector<BatchEnd> batch_loop(model::Model& m, const Cmd& c, const std::vecto
       const int32_t t = o.row[r].token;
       if (on) on(k, o, r);
       ++x.sampled;
-      if (o.ctl & (1u << e[k].slot)) stop(k, kEndCancel);
+      if (o.ctl & (1ull << e[k].slot)) stop(k, kEndCancel);
       else if (std::find(e[k].stop, e[k].stop + e[k].n_stop, t) != e[k].stop + e[k].n_stop) stop(k, kEndStop);
       else if (x.sampled >= e[k].max_new) stop(k, kEndLength);
-      else if (o.ctl & kCtlPause) stop(k, kEndPause);           // one that ends here ends, not pauses
+      else if (o.pause & kCtlPause) stop(k, kEndPause);         // one that ends here ends, not pauses
       else if (launched[k] <= x.sampled) stop(k, kEndContext);  // no room for its next step
     }
     if ((c.flags & kBatchSolo) && n > 1) {  // one session left decoding: it pauses, for the drafts
@@ -979,12 +979,12 @@ std::vector<DecodeEnd> spec_batch_loop(model::Model& m, const Cmd& c, const std:
         ++d.sampled, ++u, ++stats.emitted;
         toks[k].push_back(t);
         if (src[k]) src[k]->feed(t);
-        if (solo ? o.ctl != 0 : (o.ctl & (1u << e[k].slot)) != 0) stop = true, d.why = kEndCancel;
+        if (solo ? o.ctl != 0 : (o.ctl & (1ull << e[k].slot)) != 0) stop = true, d.why = kEndCancel;
         for (int q2 = 0; !stop && q2 < e[k].n_stop; ++q2)
           if (t == e[k].stop[q2]) stop = true, d.why = kEndStop;
         if (!stop && d.sampled >= e[k].max_new) stop = true, d.why = kEndLength;
       }
-      if (!stop && (o.ctl & kCtlPause)) stop = true, d.why = kEndPause;
+      if (!stop && !solo && (o.pause & kCtlPause)) stop = true, d.why = kEndPause;
       if (!stop && nx[k].pos0 >= pos_end[k]) stop = true, d.why = kEndContext;
       // positions p0 .. F hold their final KV; the history now ends at H
       F[k] = p0 + er - 1, H[k] = p0 + u;

@@ -110,7 +110,7 @@ template <int RB>
 constexpr int sample_grid() { return RB < 16 ? RB : 16; }
 template <int RB>
 __global__ void __launch_bounds__(kThreads) k_sample(comm::DevChannel ch, const float* logits, int vocab0,
-                                                     const StepIn* in, const uint32_t* ctl, SampleOut* outs,
+                                                     const StepIn* in, const uint64_t* ctl, SampleOut* outs,
                                                      int32_t* fb, uint32_t* counter, SpecState* ss, float relax, float lpmin) {
   __shared__ float sv[32];
   __shared__ int si[32];
@@ -123,7 +123,8 @@ __global__ void __launch_bounds__(kThreads) k_sample(comm::DevChannel ch, const 
   __shared__ __align__(16) RowCand all[PER][kRanks];
   __shared__ float uv[kRanks * kCand];
   __shared__ int ui[kRanks * kCand];
-  __shared__ uint32_t s_ctl;
+  __shared__ uint64_t s_ctl;
+  __shared__ uint32_t s_pause;
 
   wait_prev();
   const int t = threadIdx.x;
@@ -131,8 +132,9 @@ __global__ void __launch_bounds__(kThreads) k_sample(comm::DevChannel ch, const 
   const uint64_t s = comm::next_seq(ch);
   uint8_t* sb = comm::send_buf(ch, s);
   if (blockIdx.x == 0 && t == 0) {
-    const uint32_t c = ch.rank == 0 ? *reinterpret_cast<const volatile uint32_t*>(ctl) : 0u;
-    *reinterpret_cast<uint4*>(sb) = make_uint4(c, 0, 0, 0);
+    const uint64_t c0 = ch.rank == 0 ? *reinterpret_cast<const volatile uint64_t*>(ctl) : 0ull;
+    const uint64_t c1 = ch.rank == 0 ? *(reinterpret_cast<const volatile uint64_t*>(ctl) + 1) : 0ull;
+    *reinterpret_cast<uint4*>(sb) = make_uint4((uint32_t)c0, (uint32_t)(c0 >> 32), (uint32_t)c1, 0);
   }
 #define ROW_PARAMS                                                                                          \
   const StepSamp sp = in->samp[min(max(b < R ? in->sess[b] : 0, 0), kMaxSess - 1)]; /* row b's session's */ \
@@ -271,7 +273,11 @@ __global__ void __launch_bounds__(kThreads) k_sample(comm::DevChannel ch, const 
             comm::ld_cv16(comm::src(ch, s, r) + kHdr + (size_t)b * sizeof(RowCand) + 16 * c);
       }
   }
-  if (t == 0) s_ctl = comm::ld_cv16(comm::src(ch, s, 0)).x;
+  if (t == 0) {
+    const uint4 h = comm::ld_cv16(comm::src(ch, s, 0));
+    s_ctl = (uint64_t)h.x | ((uint64_t)h.y << 32);
+    s_pause = h.z;
+  }
   comm::finish_grid(ch, s);  // starts with a barrier: the copies above are done
 
   SampleOut& o = outs[in->step % kOutSlots];
@@ -396,6 +402,7 @@ __global__ void __launch_bounds__(kThreads) k_sample(comm::DevChannel ch, const 
     *counter = 0;
     __threadfence_system();
     o.ctl = s_ctl;
+    o.pause = s_pause;
     int nt = 0;  // the most of any session's
     for (int i = 0; i < min(in->nsess, kMaxSess); ++i) nt = max(nt, min(max(in->samp[i].n_top, 0), kTopLogprobs));
     o.n_top = nt;
@@ -446,7 +453,7 @@ __global__ void __launch_bounds__(kThreads) k_sample(comm::DevChannel ch, const 
 
 }  // namespace
 
-void sample(const comm::DevChannel& ch, const float* logits, int vocab0, const StepIn* in, const uint32_t* ctl,
+void sample(const comm::DevChannel& ch, const float* logits, int vocab0, const StepIn* in, const uint64_t* ctl,
             SampleOut* outs, int32_t* fb, uint32_t* counter, cudaStream_t s, SpecState* ss, int max_rows) {
   // c1fast: DSGB10_RELAX=G (logit gap) and/or DSGB10_RELAX_P=P (the draft's probability floor); either on turns the
   // relaxed accept on, both must hold when both are set

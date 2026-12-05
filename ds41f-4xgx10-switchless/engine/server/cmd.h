@@ -202,7 +202,7 @@ struct BatchEntry {
   model::Sampling sp{};
   double spec_tok = 1, spec_ms = 0;  // kCmdSpecBatch: the entry's drafts' rate (SpecRate) to start from
 };
-constexpr uint32_t kCtlPause = 1u << 31;
+constexpr uint32_t kCtlPause = 1u;
 enum : uint32_t { kBatchSolo = 1 };  // kCmdBatch's flags
 struct BatchEnd {
   int sampled = 0;  // tokens sampled: tok_1 .. tok_sampled

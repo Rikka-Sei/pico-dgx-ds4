@@ -3047,6 +3047,12 @@ size_t moe_rows_workspace_bytes() { return kRowsBaseOff + kRowsNv4Xq + kRowsNv4X
 
 void moe_rows(const uint8_t* xq, const uint8_t* xs, int M, const int* idx, const float* wts, const MoeWeights& w, void* ws,
               float* y, cudaStream_t st, int gq) {
+  if (M > kWRows) {
+    for (int r0 = 0; r0 < M; r0 += kWRows)
+      moe_rows(xq + (size_t)r0 * kDim, xs + (size_t)r0 * (kDim / 32), std::min(kWRows, M - r0),
+               idx + (size_t)r0 * kTopK, wts + (size_t)r0 * kTopK, w, ws, y + (size_t)r0 * kDim, st, gq);
+    return;
+  }
   if (M < 1 || M > kWRows) die("moe_rows: M=%d", M);
   uint8_t* hq = static_cast<uint8_t*>(ws);
   Params p{xq, xs, idx, wts, M, w, hq, hq + (size_t)(kWPicks + kWRows) * kInter, y};

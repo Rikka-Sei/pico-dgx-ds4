@@ -1840,7 +1840,7 @@ static void test_head4() {
 // calls of 16 rows, on the recorded head slice, coded and plain, with 64 rows built from the 8 recorded ones.
 static void test_headrg() {
   Npy w = L("head_w"), x8 = L("head_x"), nw = L("norm_w");
-  const int N = w.shape[0], K = w.shape[1], R = 64;
+  const int N = w.shape[0], K = w.shape[1], R = 128;
   std::vector<uint16_t> hx((size_t)R * K);
   const uint16_t* h8 = x8.as<uint16_t>();
   for (int i = 0; i < R; ++i)
@@ -1859,10 +1859,10 @@ static void test_headrg() {
   int raw = 0;
   uint8_t* X = dsk::bf16x_encode(W, N, K, &bytes, &raw, 0);
   const dsk::GemvCfg cfg{2, 1, 16};
-  printf("head, wide (17..64 rows) with pre-normalised rows: [%d x %d]\n", N, K);
+  printf("head, wide (17..128 rows) with pre-normalised rows: [%d x %d]\n", N, K);
   for (int coded = 1; coded >= 0; --coded) {
     const uint8_t* Wc = coded ? X : W;
-    for (int M : {17, 24, 32, 33, 47, 48, 49, 63, 64}) {
+    for (int M : {17, 24, 32, 33, 47, 48, 49, 63, 64, 65, 80, 96, 112, 127, 128}) {
       CUDA_CHECK(cudaMemset(y0, 0xFF, (size_t)R * N * 4));
       CUDA_CHECK(cudaMemset(y1, 0xFF, (size_t)R * N * 4));
       CUDA_CHECK(cudaMemset(y2, 0xFF, (size_t)R * N * 4));
@@ -1880,7 +1880,7 @@ static void test_headrg() {
       printf("  %-5s %2d rows %s: %zu logits differ 16-row calls vs today's wide kernel, %zu today's vs pre-normalised (of %zu)\n",
              coded ? "coded" : "plain", M, ok ? "ok  " : "FAIL", d01, d12, (size_t)M * N);
     }
-    for (int M : {32, 48, 64})
+    for (int M : {32, 48, 64, 96, 128})
       for (int rep = 0; rep < 2; ++rep)
         for (int pre = 0; pre < 2; ++pre) {
           CUDA_CHECK(cudaDeviceSynchronize());
@@ -1900,8 +1900,8 @@ static void test_headrg() {
 // in groups. Rows: the 8 recorded ones, rows 8.. the recorded row (5 r + 3) % 8 rotated by 32 r elements.
 template <class T>
 static std::vector<T> rows64(const T* h8, size_t cols, size_t unit = 32) {
-  std::vector<T> v(64 * cols);
-  for (int r = 0; r < 64; ++r) {
+  std::vector<T> v(128 * cols);
+  for (int r = 0; r < 128; ++r) {
     const T* src = h8 + (size_t)(r < 8 ? r : (5 * r + 3) % 8) * cols;
     const size_t rot = r < 8 ? 0 : (unit * (size_t)r) % cols;
     for (size_t c = 0; c < cols; ++c) v[r * cols + c] = src[(c + rot) % cols];
@@ -1932,18 +1932,18 @@ static void rg_verdict(const char* what, int m, size_t d) {
   g_fail += d != 0;
   printf("  %-44s M=%2d %s %zu outputs differ from the 8-row calls\n", what, m, d ? "FAIL" : "ok  ", d);
 }
-static const int kRgM[] = {9, 16, 17, 32, 48, 64};
+static const int kRgM[] = {9, 16, 17, 32, 48, 64, 80, 96, 112, 128};
 
 static void test_rg() {
-  printf("row groups (exact wide): 9..64 rows against 8-row calls, bit for bit; times in ms (median of 20)\n");
+  printf("row groups (exact wide): 9..128 rows against 8-row calls, bit for bit; times in ms (median of 20)\n");
   {  // FP8 GEMVs: wq_a + wkv in one launch (c8k), wo_b (c8), tiled
     struct Site { const char* name; int wk; std::vector<std::string> mats; std::string xname; };
     for (const Site& sh : {Site{"wq_a + wkv", 8, {"wq_a", "wkv"}, "wq_a"}, Site{"wo_b", 16, {"wo_b"}, "wo_b"}}) {
       Npy x = L(sh.xname + "_x");
       const int K = x.shape[1], nseg = (int)sh.mats.size();
       auto* dx = reinterpret_cast<__nv_bfloat16*>(to_dev(rows64(x.as<uint16_t>(), K)));
-      uint8_t *dq = dev_alloc<uint8_t>((size_t)64 * K), *dqs = dev_alloc<uint8_t>((size_t)64 * K / 32);
-      dsk::act_quant(dx, 64, K, dq, dqs, 0);
+      uint8_t *dq = dev_alloc<uint8_t>((size_t)128 * K), *dqs = dev_alloc<uint8_t>((size_t)128 * K / 32);
+      dsk::act_quant(dx, 128, K, dq, dqs, 0);
       dsk::Fp8Seg seg[2], ref[2], grp[2];
       std::vector<void*> frees;
       size_t wbytes = 0;
@@ -1952,21 +1952,21 @@ static void test_rg() {
         const int N = w.shape[0];
         uint8_t *dwn = dev(w), *dwt = dev_alloc<uint8_t>((size_t)N * K), *ds = dev(sc);
         dsk::tile_fp8(dwn, dwt, N, K, 0);
-        seg[i] = {dwt, ds, dev_alloc<__nv_bfloat16>((size_t)64 * N), N};
-        ref[i] = {dwt, ds, dev_alloc<__nv_bfloat16>((size_t)64 * N), N};
+        seg[i] = {dwt, ds, dev_alloc<__nv_bfloat16>((size_t)128 * N), N};
+        ref[i] = {dwt, ds, dev_alloc<__nv_bfloat16>((size_t)128 * N), N};
         frees.insert(frees.end(), {dwn, dwt, ds, seg[i].y, ref[i].y});
         wbytes += (size_t)N * K;
       }
       dsk::GemvCfg cfg{1, 1, sh.wk};
       cfg.tiled = true;
-      for (int r0 = 0; r0 < 64; r0 += 8) {  // the reference: 8-row calls
+      for (int r0 = 0; r0 < 128; r0 += 8) {  // the reference: 8-row calls
         for (int i = 0; i < nseg; ++i) grp[i] = ref[i], grp[i].y = ref[i].y + (size_t)r0 * ref[i].N;
         dsk::gemv_fp8_multi(dq + (size_t)r0 * K, dqs + (size_t)r0 * K / 32, 8, grp, nseg, K, cfg, 0);
       }
       for (int mt : {1, 2})
         for (int m : kRgM) {
           size_t d = 0;
-          for (int i = 0; i < nseg; ++i) CUDA_CHECK(cudaMemset(seg[i].y, 0xFF, (size_t)64 * seg[i].N * 2));
+          for (int i = 0; i < nseg; ++i) CUDA_CHECK(cudaMemset(seg[i].y, 0xFF, (size_t)128 * seg[i].N * 2));
           dsk::GemvCfg cm = cfg;
           cm.mt = m > 16 ? mt : 1;
           dsk::gemv_fp8_rows(dq, dqs, m, seg, nseg, K, cm, 0);
@@ -1975,7 +1975,7 @@ static void test_rg() {
           snprintf(what, sizeof what, "%s mt=%d", sh.name, mt);
           rg_verdict(what, m, d);
         }
-      for (int m : {17, 32, 64}) {
+      for (int m : {17, 32, 64, 96, 128}) {
         const double tw = time_ms([&] { dsk::gemm_fp8_p(dq, dqs, m, seg, nseg, K, 0); });
         const double tg = time_ms([&] {
           for (int r0 = 0; r0 < m; r0 += 16) {
@@ -1999,15 +1999,15 @@ static void test_rg() {
     uint8_t *dgn = dev(gw), *dgt = dev_alloc<uint8_t>(gw.data.size());
     dsk::tile_fp8(dgn, dgt, E, 2 * K, 0);
     auto* dx = reinterpret_cast<__nv_bfloat16*>(to_dev(rows64(nx.as<uint16_t>(), K)));
-    float *l1 = dev_alloc<float>((size_t)64 * E), *l2 = dev_alloc<float>((size_t)64 * E);
+    float *l1 = dev_alloc<float>((size_t)128 * E), *l2 = dev_alloc<float>((size_t)128 * E);
     const dsk::GemvCfg cfg{1, 1, 8};
-    for (int r0 = 0; r0 < 64; r0 += 8) dsk::gemv_bf16(dx + (size_t)r0 * K, 8, dgt, E, K, l1 + (size_t)r0 * E, nullptr, cfg, false, 0);
+    for (int r0 = 0; r0 < 128; r0 += 8) dsk::gemv_bf16(dx + (size_t)r0 * K, 8, dgt, E, K, l1 + (size_t)r0 * E, nullptr, cfg, false, 0);
     for (int m : kRgM) {
-      CUDA_CHECK(cudaMemset(l2, 0xFF, (size_t)64 * E * 4));
+      CUDA_CHECK(cudaMemset(l2, 0xFF, (size_t)128 * E * 4));
       dsk::gemv_bf16_rows(dx, m, dgt, E, K, l2, cfg, 0);
       rg_verdict("gate", m, diffd(l1, l2, (size_t)m * E));
     }
-    for (int m : {17, 32, 64}) {
+    for (int m : {17, 32, 64, 96, 128}) {
       const double tw = time_ms([&] { dsk::gemm_bf16_p(dx, m, dgt, E, K, l2, 0); });
       const double tg = time_ms([&] {
         for (int r0 = 0; r0 < m; r0 += 16)
@@ -2026,23 +2026,23 @@ static void test_rg() {
     uint8_t *dw = dev(w), *ds = dev(sc), *dwt = dev_alloc<uint8_t>(w.data.size());
     dsk::tile_fp8(dw, dwt, N, K, 0);
     auto* dx = reinterpret_cast<__nv_bfloat16*>(to_dev(rows64(x.as<uint16_t>(), (size_t)G * K)));
-    auto *y1 = dev_alloc<__nv_bfloat16>((size_t)64 * N), *y2 = dev_alloc<__nv_bfloat16>((size_t)64 * N);
-    auto *q1 = dev_alloc<uint8_t>((size_t)64 * N), *s1 = dev_alloc<uint8_t>((size_t)64 * N / 32);
-    auto *q2 = dev_alloc<uint8_t>((size_t)64 * N), *s2 = dev_alloc<uint8_t>((size_t)64 * N / 32);
+    auto *y1 = dev_alloc<__nv_bfloat16>((size_t)128 * N), *y2 = dev_alloc<__nv_bfloat16>((size_t)128 * N);
+    auto *q1 = dev_alloc<uint8_t>((size_t)128 * N), *s1 = dev_alloc<uint8_t>((size_t)128 * N / 32);
+    auto *q2 = dev_alloc<uint8_t>((size_t)128 * N), *s2 = dev_alloc<uint8_t>((size_t)128 * N / 32);
     const dsk::GemvCfg cfg{1, 4, 4};
     const size_t ldx = (size_t)G * K;
-    for (int r0 = 0; r0 < 64; r0 += 8)
+    for (int r0 = 0; r0 < 128; r0 += 8)
       dsk::gemv_woa(dx + r0 * ldx, 8, dwt, ds, N, K, N / G, y1 + (size_t)r0 * N, cfg, false, 0, q1 + (size_t)r0 * N,
                     s1 + (size_t)r0 * N / 32);
     for (int m : kRgM) {
-      CUDA_CHECK(cudaMemset(y2, 0xFF, (size_t)64 * N * 2));
-      CUDA_CHECK(cudaMemset(q2, 0xFF, (size_t)64 * N));
-      CUDA_CHECK(cudaMemset(s2, 0xFF, (size_t)64 * N / 32));
+      CUDA_CHECK(cudaMemset(y2, 0xFF, (size_t)128 * N * 2));
+      CUDA_CHECK(cudaMemset(q2, 0xFF, (size_t)128 * N));
+      CUDA_CHECK(cudaMemset(s2, 0xFF, (size_t)128 * N / 32));
       dsk::gemv_woa_rows(dx, m, dwt, ds, N, K, N / G, y2, cfg, 0, q2, s2);
       rg_verdict("wo_a + act_quant", m,
                  diffd(y1, y2, (size_t)m * N) + diffd(q1, q2, (size_t)m * N) + diffd(s1, s2, (size_t)m * N / 32));
     }
-    for (int m : {17, 32, 64}) {
+    for (int m : {17, 32, 64, 96, 128}) {
       const double tw = time_ms([&] { dsk::gemm_woa_p(dx, m, dwt, ds, N, K, N / G, nullptr, q2, s2, 0); });
       const double tg = time_ms([&] {
         for (int r0 = 0; r0 < m; r0 += 16)
@@ -2103,44 +2103,44 @@ static void test_rg() {
       printf("  moe pool: groups coded w1 %.1f %%, w3 %.1f %%, w2 %.1f %%\n", 100 * f1, 100 * f3, 100 * f2);
     }
     auto* dx = reinterpret_cast<__nv_bfloat16*>(to_dev(rows64(x.as<uint16_t>(), D)));
-    uint8_t *dq = dev_alloc<uint8_t>((size_t)64 * D), *dqs = dev_alloc<uint8_t>((size_t)64 * D / 32);
-    dsk::act_quant(dx, 64, D, dq, dqs, 0);
+    uint8_t *dq = dev_alloc<uint8_t>((size_t)128 * D), *dqs = dev_alloc<uint8_t>((size_t)128 * D / 32);
+    dsk::act_quant(dx, 128, D, dq, dqs, 0);
     uint8_t *ws8 = dev_alloc<uint8_t>(dsk::moe_workspace_bytes()), *wsr = dev_alloc<uint8_t>(dsk::moe_rows_workspace_bytes());
     CUDA_CHECK(cudaMemset(ws8, 0, dsk::moe_workspace_bytes()));
-    uint8_t* wsp = dev_alloc<uint8_t>(dsk::moe_prefill_workspace_bytes(64, kPoolE));
-    float *y1 = dev_alloc<float>((size_t)64 * D), *y2 = dev_alloc<float>((size_t)64 * D);
-    int* didx = dev_alloc<int>(384);
-    float* dwts = dev_alloc<float>(384);
+    uint8_t* wsp = dev_alloc<uint8_t>(dsk::moe_prefill_workspace_bytes(128, kPoolE));
+    float *y1 = dev_alloc<float>((size_t)128 * D), *y2 = dev_alloc<float>((size_t)128 * D);
+    int* didx = dev_alloc<int>(128 * 6);
+    float* dwts = dev_alloc<float>(128 * 6);
     const char* rname[] = {"moe spread", "moe shared", "moe same 6", "moe copy-like"};
     for (int routing = 0; routing < 4; ++routing) {
-      std::vector<int> hi(384);
-      std::vector<float> hw(384);
-      for (int r = 0; r < 64; ++r)
+      std::vector<int> hi(128 * 6);
+      std::vector<float> hw(128 * 6);
+      for (int r = 0; r < 128; ++r)
         for (int k = 0; k < 6; ++k) {
           const int i = r * 6 + k;
           hi[i] = routing == 0 ? (i * 37 + 11) % kPoolE : routing == 1 ? (r * 3 + k * 5) % 40 : routing == 2 ? (k * 9 + 1) % 40
-                                                                                              : (k < 4 ? k * 11 + 2 : 40 + 20 * (k - 4) + r / 5);
+                                                                                              : (k < 4 ? k * 11 + 2 : 40 + 20 * (k - 4) + (r % 64) / 5);
           hw[i] = 0.05f + 0.9f * (float)((i * 7919) % 101) / 101.f;
         }
-      CUDA_CHECK(cudaMemcpy(didx, hi.data(), 384 * 4, cudaMemcpyHostToDevice));
-      CUDA_CHECK(cudaMemcpy(dwts, hw.data(), 384 * 4, cudaMemcpyHostToDevice));
+      CUDA_CHECK(cudaMemcpy(didx, hi.data(), 128 * 6 * 4, cudaMemcpyHostToDevice));
+      CUDA_CHECK(cudaMemcpy(dwts, hw.data(), 128 * 6 * 4, cudaMemcpyHostToDevice));
       std::vector<int> un(hi);
       std::sort(un.begin(), un.end());
       const size_t nun = std::unique(un.begin(), un.end()) - un.begin();
-      for (int r0 = 0; r0 < 64; r0 += 8)  // the reference: 8-row calls (the engine's variants: up 0, down 4)
+      for (int r0 = 0; r0 < 128; r0 += 8)  // the reference: 8-row calls (the engine's variants: up 0, down 4)
         dsk::moe(dq + (size_t)r0 * D, dqs + (size_t)r0 * D / 32, 8, didx + r0 * 6, dwts + r0 * 6, pool, ws8, y1 + (size_t)r0 * D,
                  dsk::MoeCfg{}, 0);
       for (int cs = 0; cs < 2; ++cs)
         for (int gq : {0, 2, 4})
           for (int m : kRgM) {
-            CUDA_CHECK(cudaMemset(y2, 0xFF, (size_t)64 * D * 4));
+            CUDA_CHECK(cudaMemset(y2, 0xFF, (size_t)128 * D * 4));
             CUDA_CHECK(cudaMemset(wsr, 0xAB, dsk::moe_rows_workspace_bytes()));
             dsk::moe_rows(dq, dqs, m, didx, dwts, cs ? poolc : pool, wsr, y2, 0, gq);
             char what[64];
             snprintf(what, sizeof what, "%s (union %zu) gq=%d %s", rname[routing], nun, gq, cs ? "code" : "raw");
             rg_verdict(what, m, diffd(y1, y2, (size_t)m * D));
           }
-      for (int m : {17, 32, 64}) {
+      for (int m : {17, 32, 64, 96, 128}) {
         const double tw = time_ms([&] { dsk::moe_prefill(dq, dqs, m, didx, dwts, kPoolE, pool, wsp, y2, 0); }, 10);
         const double tg = time_ms([&] {
           for (int r0 = 0; r0 < m; r0 += 16) {

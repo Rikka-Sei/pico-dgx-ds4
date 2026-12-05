@@ -364,11 +364,13 @@ RankOut test_rank(const comm::Ring& ring, const Inputs& in) {
     same(t + "allreduce_hc stream", ref.stream, got.stream);
     same(t + "allreduce_hc yraw", ref.yraw, got.yraw);
     same(t + "allreduce_hc sub", ref.sub, got.sub);
-    prime(ring, in, f32, false);
-    legacy::allreduce_hc(ch, in.part(rank, f32), f32, R, in.x.p, in.post.p, in.comb.p, in.pre.p, old.stream.p,
-                         old.yraw.p, old.sub.p, g_s);
-    same(t + "legacy stream", old.stream, got.stream);
-    same(t + "legacy yraw", old.yraw, got.yraw);
+    if (R <= 8) {  // legacy launches 5 blocks/row, which fits GB10's 48 SMs only up to 9 rows
+      prime(ring, in, f32, false);
+      legacy::allreduce_hc(ch, in.part(rank, f32), f32, R, in.x.p, in.post.p, in.comb.p, in.pre.p, old.stream.p,
+                           old.yraw.p, old.sub.p, g_s);
+      same(t + "legacy stream", old.stream, got.stream);
+      same(t + "legacy yraw", old.yraw, got.yraw);
+    }
     ro.add(got);
     // without yraw and sub: those buffers are left alone
     Outs bare(R);
@@ -607,6 +609,7 @@ std::vector<int> parse_list(const std::string& s) {
 int main(int argc, char** argv) {
   comm::Options o;
   o.mode = comm::Options::kLoopProxy;
+  o.cap = 4u << 20;  // match main.cpp's 4 MiB ring_cap so 64..128 wide rows fit
   o.proxy_cpu = 7;  // not core 5: a running engine's proxy spins there
   std::vector<int> rows;
   int n = 80, rounds = 21;

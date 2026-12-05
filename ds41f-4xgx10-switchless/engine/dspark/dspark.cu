@@ -960,6 +960,7 @@ struct Draft::Buf {
   // B3 phase 2a: a batch pass's buffers (enable_batch), draft()'s at kBatchRows rows, in their own arena; per
   // entry its anchor and results (bstart, bids [8], bconf [16]); the Markov chain's candidates [kDraft][4]
   void* batch_arena = nullptr;
+  int max_ents = 0;
   int *bstart, *bids;
   float* bconf;
   int *bpos, *blo, *bhi;
@@ -1287,9 +1288,10 @@ void Draft::enable_cf(const float* w, int dbg) {
 // row; the MoE's union of the rows' experts with each row's own sum), so each row's arithmetic is draft()'s for it
 // alone (dspark.h). No taps or injects here (the tests take draft()).
 
-void Draft::enable_batch() {
+void Draft::enable_batch(int max_ents) {
   Buf& b = *b_;
   if (b.batch_arena) return;
+  b.max_ents = std::max(16, std::min(max_ents, kWideEnts));
   size_t off = 0;
   char* base = nullptr;
   auto take = [&](auto*& p, size_t bytes) {
@@ -1297,8 +1299,9 @@ void Draft::enable_batch() {
     p = reinterpret_cast<std::remove_reference_t<decltype(p)>>(base ? base + off : nullptr);
     off += bytes;
   };
-  // wide64: sized for the one-pass drafter's kWideRows rows of kWideEnts entries; C: a pass's candidates [kDraft][16]
-  constexpr size_t R = kWideRows, E = kWideEnts, C = kDraft * kCandStride;
+  // wide64/wide128: sized for the one-pass drafter's R rows of E entries; C: a pass's candidates [kDraft][kCandStride]
+  const size_t E = (size_t)b.max_ents, R = (size_t)kDraft * E;
+  constexpr size_t C = (size_t)kDraft * kCandStride;
   for (int pass = 0; pass < 2; ++pass) {
     off = 0;
     take(b.bstart, kMaxEnts * 4), take(b.bids, kMaxEnts * 8 * 4), take(b.bconf, kMaxEnts * 16 * 4);
@@ -1316,7 +1319,7 @@ void Draft::enable_batch() {
     take(b.bhx, R * kDim * 2), take(b.bhxn, R * kDim * 2), take(b.blogits, R * kVocabRank * 4), take(b.bdl, R * kVocabRank * 4);
     take(b.bemb, R * kMarkov * 2), take(b.bcta, E * kMarkovCtas * sizeof(Cand)), take(b.bcand, C * sizeof(Cand));
     take(b.bgcand, C * sizeof(Cand)), take(b.bcounter, E * 4);
-    take(b.bpws, dsk::moe_prefill_workspace_bytes(kWideRows, kExperts));
+    take(b.bpws, dsk::moe_prefill_workspace_bytes((int)R, kExperts));
     if (pass == 0) {
       CUDA_CHECK(cudaMalloc(&b.batch_arena, off));
       CUDA_CHECK(cudaMemset(b.batch_arena, 0, off));
@@ -1356,8 +1359,8 @@ void Draft::bmix(const uint16_t* x, int rows, const float* fn, const float* fn_a
 void Draft::draft_batch(const BatchPass& p, cudaStream_t s) {
   Buf& b = *b_;
   if (!b.batch_arena) die("dspark::Draft: draft_batch() before enable_batch()");
-  if (p.n < 1 || p.n > kWideEnts || !p.ent || !p.tok || p.tok_stride < 1 || !p.slot)
-    die("dspark::Draft: draft_batch of %d entries (1..%d, with tokens and a slot table)", p.n, kWideEnts);
+  if (p.n < 1 || p.n > b.max_ents || !p.ent || !p.tok || p.tok_stride < 1 || !p.slot)
+    die("dspark::Draft: draft_batch of %d entries (1..%d, with tokens and a slot table)", p.n, b.max_ents);
   if (p.n > batch_ents()) return draft_batch_wide(p, s);
   const int ndb = draft_rows_batch();
   const int R = ndb * p.n;

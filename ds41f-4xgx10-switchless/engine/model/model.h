@@ -254,9 +254,9 @@ class Model {
   void engram_late_rows(int R, const int32_t* tokens, const int32_t* pos, const int32_t* slot);
   // Spin until step n's sample is in. The result stays valid until step n + ops::kOutSlots is launched.
   const SampleOut& wait(uint64_t n);
-  // Rank 0's control word: every step's sampling reads it when it runs and hands it to every rank
-  // (SampleOut::ctl), e.g. to stop a decode loop that runs ahead of the host on all ranks at once.
-  void set_ctl(uint32_t v);
+  // Rank 0's control word (64-bit cancel mask for up to 64 slots, plus pause flag): every step's sampling
+  // reads it when it runs and hands it to every rank (SampleOut::ctl, SampleOut::pause).
+  void set_ctl(uint64_t v, uint32_t pause = 0);
   // Prefill: positions [a, a + M) (M <= Options::prefill_rows) through every layer, with the tokens of
   // set_tokens(). Window snapshots (state_snap) of session `handle` at the positions `snaps`, all in
   // (a, a + M], are taken on the way. With sp the last row is sampled: returns its step number (wait()

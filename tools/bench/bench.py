@@ -2,7 +2,7 @@
 """The bench behind the README numbers. Streams an OpenAI-compatible /v1/chat/completions.
 
   bench.py URL c1 [RUNS]        one user: RUNS chat + RUNS code requests (default 9), medians
-  bench.py URL distinct N       N users at once, a different coding prompt each (N <= 16)
+  bench.py URL distinct N       N users at once, a different coding prompt each (N <= 64)
   bench.py URL copies N         N users at once, 3 prompts repeated
 
 512 output tokens per request, temperature 0, thinking off. Each prompt gets a random prefix so
@@ -36,7 +36,55 @@ CODE = ["Write a Python LRU cache class with get/put, type hints, docstrings and
         "Implement a token-bucket rate limiter in Rust that is safe across threads.",
         "Write a Python asyncio web scraper that fetches 50 URLs with a concurrency limit of 5 and retries.",
         "Implement a Swift struct for a matrix with addition, multiplication and transpose, plus tests.",
-        "Write a Haskell function for run-length encoding and decoding of strings with QuickCheck properties."]
+        "Write a Haskell function for run-length encoding and decoding of strings with QuickCheck properties.",
+        "Implement a B+ tree index in C++20 supporting point lookup, range scan, and node splits with tests.",
+        "Write a Rust lock-free SPSC ring buffer using atomic acquire/release ordering and benchmark harness.",
+        "Implement a Raft leader election state machine in Go with deterministic simulated timers and tests.",
+        "Write a Python recursive-descent parser and bytecode evaluator for arithmetic and boolean expressions.",
+        "Implement an epoll-based non-blocking TCP echo server in C with per-connection write buffers.",
+        "Write a TypeScript Myers diff algorithm for line-by-line text comparison with unified diff formatting.",
+        "Implement a red-black tree in Java with insertion, deletion, black-height invariant checks, and tests.",
+        "Write a CUDA kernel and host wrapper in C++ for tiled SGEMM with shared-memory bank-conflict avoidance.",
+        "Implement a Bloom filter and counting Bloom filter in Rust with configurable false-positive rate.",
+        "Write a Go worker pool with context cancellation, exponential backoff retries, and Prometheus metrics.",
+        "Implement Tarjan's strongly connected components algorithm in Python with iterative DFS and tests.",
+        "Write a C++17 arena memory allocator with alignment support, slab chaining, and unit tests.",
+        "Implement a WebSocket frame encoder and decoder in Rust compliant with RFC 6455 masking rules.",
+        "Write a PostgreSQL query set using window functions, recursive CTEs, and LATERAL joins for cohort retention.",
+        "Implement a skip list in C with probabilistic levels, search, insert, delete, and memory leak checks.",
+        "Write a Python Kalman filter for 2D position-velocity tracking with NumPy and synthetic trajectory tests.",
+        "Implement an HTTP/1.1 chunked transfer-encoding parser as a zero-copy state machine in Rust.",
+        "Write a Scala immutable persistent finger tree supporting O(1) deque operations and concatenation.",
+        "Implement Dinic's maximum flow algorithm in C++ with level graph BFS, blocking flow DFS, and tests.",
+        "Write a Go consistent hashing ring with virtual nodes, bounded load, and rebalance simulation.",
+        "Implement a LZ77 sliding-window compressor and decompressor in Python with round-trip property tests.",
+        "Write a TypeScript reactive signals runtime with automatic dependency tracking and batched updates.",
+        "Implement a write-ahead log (WAL) in Rust with CRC32C frame checksums, segment rotation, and crash recovery.",
+        "Write a C# async channel multiplexer supporting fan-in, fan-out, backpressure, and cancellation tokens.",
+        "Implement the Knuth-Morris-Pratt and Boyer-Moore string search algorithms in Java with benchmarks.",
+        "Write a Python symbolic differentiator for algebraic and trigonometric ASTs with simplification rules.",
+        "Implement a buddy memory allocator in C managing a fixed power-of-two buffer with split and coalesce.",
+        "Write a Rust DNS packet parser and builder for A, AAAA, CNAME, and MX records with pointer compression.",
+        "Implement an AVL tree in Kotlin with rotations, order-statistic rank/select queries, and tests.",
+        "Write a Go gRPC-style binary frame router with length-prefixed multiplexing, deadlines, and flow control.",
+        "Implement a Suffix Array with Kasai's LCP array in C++ in O(n log n) time and substring search.",
+        "Write a Python SAT solver using DPLL with unit propagation and watched literals on CNF formulas.",
+        "Implement a cron expression parser and next-fire timestamp calculator in TypeScript with leap-year tests.",
+        "Write a Rust Huffman coding compressor with canonical code tables, bitstream writer, and round-trip tests.",
+        "Implement a concurrent skiplist map in Java using CAS operations without global locks, plus stress tests.",
+        "Write a C++20 coroutine task and thread-pool scheduler supporting co_await and exception propagation.",
+        "Implement a tiny relational query execution engine in Python (scan, filter, hash join, group-by).",
+        "Write a Go TAR archive reader and writer supporting PAX extended headers and streaming io.Reader/Writer.",
+        "Implement Edmonds' blossom algorithm or Hopcroft-Karp bipartite matching in C++ with verification tests.",
+        "Write a Rust JSON tokenizer and streaming SAX parser with line/column error reporting and zero allocations.",
+        "Implement a radix tree (patricia trie) IPv4/IPv6 CIDR longest-prefix-match routing table in C.",
+        "Write a Python Monte Carlo Tree Search (MCTS) engine with UCB1 selection for Connect Four.",
+        "Implement a transactional key-value store in Go with MVCC snapshot isolation and conflict detection.",
+        "Write a Zig comptime-genericring queue and fixed-point math library with overflow unit tests.",
+        "Implement the Wagner-Fischer edit distance and Hirschberg linear-space alignment algorithm in Rust.",
+        "Write a C++ SIMD-friendly sparse matrix CSR SpMV kernel with OpenMP parallelization and reference check.",
+        "Implement an OAuth 2.0 PKCE + JWT RS256/HS256 verification middleware in TypeScript using WebCrypto.",
+        "Write a Python discrete-event network packet queue simulator (FIFO, WFQ, RED) reporting latency percentiles."]
 
 
 def req(prompt, max_tokens=512):

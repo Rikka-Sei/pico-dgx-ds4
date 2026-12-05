@@ -308,7 +308,8 @@ Model::Impl::Impl(int r, const Options& op) : rank(r), opt(op) {
   in_ctr = dalloc<uint32_t>(1);
   fb = dalloc<int32_t>(kMaxRows);
   out_h = halloc<ops::SampleOut>(ops::kOutSlots);
-  ctl_h = halloc<uint32_t>(1);
+  ctl_h = halloc<uint64_t>(2);
+  ctl_h[0] = ctl_h[1] = 0;
   samp_ctr = dalloc<uint32_t>(1);
   for (auto& e : ev_beg) CUDA_CHECK(cudaEventCreate(&e));
   for (auto& e : ev_end) CUDA_CHECK(cudaEventCreate(&e));
@@ -1544,7 +1545,10 @@ void Model::engram_late_rows(int R, const int32_t* tokens, const int32_t* pos, c
   d_->engram_late_rows(R, tokens, pos, slot);
 }
 const SampleOut& Model::wait(uint64_t n) { return d_->wait(n); }
-void Model::set_ctl(uint32_t v) { __atomic_store_n(d_->ctl_h, v, __ATOMIC_RELEASE); }
+void Model::set_ctl(uint64_t v, uint32_t pause) {
+  __atomic_store_n(&d_->ctl_h[1], (uint64_t)pause, __ATOMIC_RELEASE);
+  __atomic_store_n(&d_->ctl_h[0], v, __ATOMIC_RELEASE);
+}
 void Model::step(const Ctl& c, int32_t* sampled, Sink* sink) {
   Sampling sp;
   sp.temperature = c.temperature;
