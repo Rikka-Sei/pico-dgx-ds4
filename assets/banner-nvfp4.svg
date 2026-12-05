@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360">
   <rect width="1280" height="360" fill="#000000"/>
   <rect x="24" y="24" width="1232" height="312" fill="none" stroke="#3a3a3a" stroke-width="1.5"/>
-  <text x="640" y="54" text-anchor="middle" fill="#888888" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="14">~/pico-dgx-ds4  ·  NVFP4 -&gt; MXFP4 lossless fold</text>
+  <text x="640" y="54" text-anchor="middle" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="14">~/pico-dgx-ds4  ·  NVFP4 -&gt; MXFP4 零损折叠</text>
   <g>
     <rect x="159" y="77" width="56" height="15" fill="none" stroke="#cfcfcf" stroke-width="1.5"/>
     <rect x="159" y="92" width="14" height="15" fill="none" stroke="#cfcfcf" stroke-width="1.5"/>
@@ -144,22 +144,21 @@
     <rect x="1098" y="117" width="14" height="15" fill="#ffffff"/>
     <rect x="1098" y="132" width="14" height="15" fill="#ffffff"/>
   </g>
-  <text x="640" y="196" text-anchor="middle" fill="#9a9a9a" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15.5">DeepSeek V4.1 Flash 1017 NVFP4 on 4x DGX Spark  ·  Switchless 200G Dual-Rail Ring  ·  1M ctx</text>
+  <text x="640" y="196" text-anchor="middle" fill="#9a9a9a" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5">DeepSeek-V4.1-Flash-1017-NVFP4  ·  4× DGX Spark 无交换机双轨 200G RoCE 环  ·  1M 上下文</text>
 
-  <!-- 4 metric columns -->
   <line x1="364" y1="228" x2="364" y2="306" stroke="#3a3a3a" stroke-width="1.5"/>
   <line x1="654" y1="228" x2="654" y2="306" stroke="#3a3a3a" stroke-width="1.5"/>
   <line x1="916" y1="228" x2="916" y2="306" stroke="#3a3a3a" stroke-width="1.5"/>
 
-  <text x="210" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="40" font-weight="700">86.6/153</text>
-  <text x="210" y="298" text-anchor="middle" fill="#888888" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">chat/code, 1 user, tok/s</text>
+  <text x="210" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="40" font-weight="700">86.6/153</text>
+  <text x="210" y="298" text-anchor="middle" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">单用户 Chat / Code (tok/s)</text>
 
-  <text x="509" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="40" font-weight="700">404 / 461</text>
-  <text x="509" y="298" text-anchor="middle" fill="#888888" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">16 users, distinct/copies</text>
+  <text x="509" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="40" font-weight="700">404 / 461</text>
+  <text x="509" y="298" text-anchor="middle" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">16 路并发 distinct / copies (tok/s)</text>
 
-  <text x="785" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="40" font-weight="700">1M</text>
-  <text x="785" y="298" text-anchor="middle" fill="#888888" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">context · 16 slots</text>
+  <text x="785" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="40" font-weight="700">1M</text>
+  <text x="785" y="298" text-anchor="middle" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">最大上下文 · 16 并发槽位</text>
 
-  <text x="1064" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="40" font-weight="700">10.4k</text>
-  <text x="1064" y="298" text-anchor="middle" fill="#888888" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">cold prefill tok/s</text>
+  <text x="1064" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="40" font-weight="700">10.4k</text>
+  <text x="1064" y="298" text-anchor="middle" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">48.9K 冷 Prefill (tok/s)</text>
 </svg>
