@@ -57,9 +57,9 @@ flowchart LR
 ```
 
 1. **基于 `ibverbs` 与 CPU Proxy 的环形集合通信**：单步 Decode 包含 80 次 10 KB 级 All-Reduce。引擎绕过 NCCL，使用 RC QP 与常驻 CPU Proxy 进行邻接转发，本集群实测 10 KB BF16 All-Reduce 延迟为 11.95 µs（80 次累计约 0.96 ms/步），100 万次随机校验错误字数为 0。
-2. **面向 235 GB/s 带宽上限的权重排布与压缩**：权重离线转为与核函数访存模式对齐的 `tiled layout`（分块内存布局，按张量类型记为 `L1/L2/L3/L4`），对 MoE 缩放因子采用 1-bit `scale_code`（缩放因子编码）无损压缩，对 LM Head 指数位做压缩编码，并利用辅助流在通信间隙执行 L2 预取。
-3. **CED（因果编码-解码）预填充路径**：前 20 层编码器处理完整输入，后 20 层解码器仅对末尾 128 个 token 回放 SWA（滑动窗口注意力）窗口，结合序列并行与通信掩盖，本集群 48.9K token 冷 Prefill 实测吞吐为 10,429 tok/s（注：该数字基于重复技术段落构造的长输入测得）。
-4. **DSpark 推测解码与 Wide64（宽步执行）**：单流场景依赖模型自带的 3 层 DSpark 草稿头单步验证多个 token；多流场景下，当单步合并行数达到 17–64 行时，切换至 Tensor Core GEMM（`moe_prefill`），以提高被加载专家的批内复用率。
+2. **面向 235 GB/s 带宽上限的权重排布与压缩**：权重离线转为与核函数访存模式对齐的分块内存布局（tiled layout，按张量类型记为 `L1/L2/L3/L4`），对 MoE 缩放因子采用 1-bit 缩放因子编码（`scale_code`）无损压缩，对 LM Head 指数位做压缩编码，并利用辅助流在通信间隙执行 L2 预取。
+3. **因果编码-解码（CED）预填充路径**：前 20 层编码器处理完整输入，后 20 层解码器仅对末尾 128 个 token 回放滑动窗口注意力（SWA）窗口，结合序列并行与通信掩盖，本集群 48.9K token 冷 Prefill 实测吞吐为 10,429 tok/s（注：该数字基于重复技术段落构造的长输入测得）。
+4. **DSpark 推测解码与宽步执行（Wide64）**：单流场景依赖模型自带的 3 层 DSpark 草稿头单步验证多个 token；多流场景下，当单步合并行数达到 17–64 行时，切换至 Tensor Core GEMM（`moe_prefill`），以提高被加载专家的批内复用率。
 
 ---
 
@@ -124,16 +124,16 @@ flowchart TD
 
 #### CUDA 13.0 / `sm_121a` 调试记录
 
-1. **问题 1：`ptxas` 分配奇数 uniform register（统一寄存器）`desc[UR1]` 引发 `illegal instruction`**
+1. **问题 1：`ptxas` 分配奇数统一寄存器（uniform register）`desc[UR1]` 引发 `illegal instruction`**
    - **现象**：在 `k_moe_up_p_nvfp4` 中使用条件加载 `if (tid < kTileRows) cp_async16<true>(...)` 时，运行时触发 `an illegal instruction was encountered`。
    - **分析**：通过 `cuobjdump --dump-sass` 观察到 CUDA 13.0 `ptxas` 生成了如下指令：
      ```sass
      LDGSTS.E.BYPASS.128 [R15+UR0], desc[UR1][R4.64], !P6 ;
      ```
-     Blackwell 要求 64 位 L2 Cache 描述符对齐到偶数 uniform register 对，带谓词的 `cp.async` 路径触发了奇数 `UR1` 分配。
+     Blackwell 要求 64 位 L2 Cache 描述符对齐到偶数统一寄存器对，带谓词的 `cp.async` 路径触发了奇数 `UR1` 分配。
    - **处理**：将加载改写为无分支 128 线程 `cp_async8<H>`（`r = tid >> 1, h8 = tid & 1`），重新反汇编确认二进制中奇数 `desc[UR]` 出现次数为 0。
 
-2. **问题 2：`mma.sync.aligned` 未声明 `volatile` 导致的 branch sinking（分支下沉）错算**
+2. **问题 2：`mma.sync.aligned` 未声明 `volatile` 导致的分支下沉（branch sinking）错算**
    - **现象**：`test_nvfp4_moe` 在 `M=8` 时输出与参考一致（`cos=1.000000`），但在 `M=1..7` 时出现明显数值误差。
    - **分析**：`mma_nvfp4` 初始实现使用了不带 `volatile` 的 `asm(...)`。在 `k_moe_down_nvfp4<8, 4>` 中，`g >= M` 的 lane 不会将累加结果写回共享内存，编译器遂将 `mma.sync.aligned` 下沉至 `if (live)` 分支内；由于 warp 级 MMA 需要全部 32 条 lane 共同提供操作数，非活跃 lane 被跳过后破坏了活跃 lane 所需的 B 矩阵列。
    - **处理**：在 [`common.cuh`](ds41f-4xgx10-switchless/engine/kernels/common.cuh) 中将 `mma_nvfp4` 改为 `asm volatile(...)`。修改后 `test_nvfp4_moe` 全部 9 组测试（涵盖 `M=1`、小幅值 `1e-3`、大幅值 `25.0`、零行以及 `M=5/12/16/32/64/128` 与 `dgrp=4`）均通过，与 W4A4 参考对比 `cos=1.000000, relL2=0.000000, nans=0`。
@@ -146,7 +146,7 @@ flowchart TD
    - 该 NVFP4 checkpoint 的 `layers.{1,14}.engram.embed` 采用 MXFP4 存储（每行 `128 B U8 + 8 B F8_E8M0 = 136 B/row`，约为原版 FP8 `264 B/row` 的一半）。
    - 单节点两份分片体积由 50.7 GiB 降至 24.3 GiB，对应减少了磁盘占用与 `io_uring` 读取字节数；GPU 端以查表方式实现位精确的 `e2m1 → e4m3` 解包。`make_hashmap_stdlib.py` 生成的 `engram_hashmap.bin` 经 SHA-256（`2405ae1d...123b02e`）校验与上游一致。
 
-2. **Safetensors Overlay（权重叠加层）机制**（[`safetensors.cpp`](ds41f-4xgx10-switchless/engine/weights/safetensors.cpp)）：
+2. **权重叠加层（Safetensors Overlay）机制**（[`safetensors.cpp`](ds41f-4xgx10-switchless/engine/weights/safetensors.cpp)）：
    - 当需要在 500+ GB 主权重目录上叠加局部权重补丁（例如本实验叠加的 `wo_b_l10_35_1017.safetensors`，覆盖第 10–35 层共 52 个 `wo_b` 张量）时，`Checkpoint::open()` 会自动加载目录中未列于 `model.safetensors.index.json` 的额外 `.safetensors` 文件并按张量名覆盖，无需修改原始分片。`dsw_convert` 与 `dsw_verify` 均支持该机制并在日志中输出覆写张量数。
 
 ---
