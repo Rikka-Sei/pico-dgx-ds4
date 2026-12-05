@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420">
+  <rect width="1280" height="420" fill="#000000"/>
+  <rect x="24" y="24" width="1232" height="372" fill="none" stroke="#3a3a3a" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="58" y="64" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="21" font-weight="700">跨 Commit 冷预填充（Cold Prefill）无损性能演进（tok/s）</text>
+  <text x="58" y="89" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13">4× DGX Spark 无交换机双轨 200G RoCE 环 · 单流长上下文无缓存冷读取（CED 因果编码-解码路径，无损口径）</text>
+
+  <!-- Legend -->
+  <line x1="760" y1="84" x2="786" y2="84" stroke="#ffffff" stroke-width="2.5"/>
+  <circle cx="773" cy="84" r="4" fill="#ffffff"/>
+  <text x="794" y="88" fill="#e0e0e0" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12.5">单流 80K–87K 冷预填充</text>
+
+  <line x1="978" y1="84" x2="1004" y2="84" stroke="#9a9a9a" stroke-width="2.2" stroke-dasharray="7,3.5"/>
+  <rect x="988" y="81" width="6" height="6" fill="#9a9a9a"/>
+  <text x="1012" y="88" fill="#a8a8a8" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12.5">单流 48K–56K 冷预填充</text>
+
+  <!-- Gridlines & Y Labels (10200..11400 tok/s -> y 318..126, 0.16 px per tok/s) -->
+  <g stroke="#222222" stroke-width="1">
+    <line x1="128" y1="126" x2="1200" y2="126"/>
+    <line x1="128" y1="190" x2="1200" y2="190"/>
+    <line x1="128" y1="254" x2="1200" y2="254"/>
+  </g>
+  <line x1="128" y1="318" x2="1200" y2="318" stroke="#444444" stroke-width="1.2"/>
+  <g fill="#787878" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" text-anchor="end">
+    <text x="114" y="130">11,400</text>
+    <text x="114" y="194">11,000</text>
+    <text x="114" y="258">10,600</text>
+    <text x="114" y="322">10,200</text>
+  </g>
+
+  <!-- X positions across 128..1200: 214, 439, 664, 889, 1114 (step 225 px) -->
+  <!-- Series 1: 80K-87K (10528 -> 10861 -> 10989 -> 11303 -> 11303) -->
+  <!-- y = 318 - (v - 10200) * 0.16: 10528->265.5, 10861->212.2, 10989->191.8, 11303->141.5 -->
+  <polyline points="214,265.5 439,212.2 664,191.8 889,141.5 1114,141.5" fill="none" stroke="#ffffff" stroke-width="2.6"/>
+  <circle cx="214" cy="265.5" r="5" fill="#ffffff"/>
+  <circle cx="439" cy="212.2" r="5" fill="#ffffff"/>
+  <circle cx="664" cy="191.8" r="5" fill="#ffffff"/>
+  <circle cx="889" cy="141.5" r="5" fill="#ffffff"/>
+  <circle cx="1114" cy="141.5" r="5" fill="#ffffff"/>
+  <g fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" text-anchor="middle">
+    <text x="214" y="251">10,528</text>
+    <text x="439" y="198">10,861</text>
+    <text x="664" y="177">10,989</text>
+    <text x="889" y="127">11,303</text>
+    <text x="1114" y="127">11,303</text>
+  </g>
+
+  <!-- Series 2: 48K-56K (10313 -> 10797 -> 10957 -> 11227 -> 11227) -->
+  <!-- y = 318 - (v - 10200) * 0.16: 10313->299.9, 10797->222.5, 10957->196.9, 11227->153.7 -->
+  <polyline points="214,299.9 439,222.5 664,196.9 889,153.7 1114,153.7" fill="none" stroke="#9a9a9a" stroke-width="2.2" stroke-dasharray="8,4"/>
+  <rect x="210" y="295.9" width="8" height="8" fill="#9a9a9a"/>
+  <rect x="435" y="218.5" width="8" height="8" fill="#9a9a9a"/>
+  <rect x="660" y="192.9" width="8" height="8" fill="#9a9a9a"/>
+  <rect x="885" y="149.7" width="8" height="8" fill="#9a9a9a"/>
+  <rect x="1110" y="149.7" width="8" height="8" fill="#9a9a9a"/>
+  <g fill="#b0b0b0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" text-anchor="middle">
+    <text x="214" y="314">10,313</text>
+    <text x="439" y="242">10,797</text>
+    <text x="664" y="216">10,957</text>
+    <text x="889" y="173">11,227</text>
+    <text x="1114" y="173">11,227</text>
+  </g>
+
+  <!-- X-axis commit labels -->
+  <g text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#d8d8d8">
+    <text x="214" y="342">b5ae43e</text>
+    <text x="439" y="342">8ed6cbf</text>
+    <text x="664" y="342">889f693</text>
+    <text x="889" y="342">6c5a9ab</text>
+    <text x="1114" y="342">07bb74e</text>
+  </g>
+  <g text-anchor="middle" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11.5" fill="#808080">
+    <text x="214" y="361">NVFP4 L4 初版</text>
+    <text x="439" y="361">MXFP4 无损折叠</text>
+    <text x="664" y="361">PF_ACOMB=10 原子累加</text>
+    <text x="889" y="361">PF_OVERLAP=7 双流重叠</text>
+    <text x="1114" y="361">Wide128 解码扩容（保持）</text>
+  </g>
+  <text x="58" y="384" fill="#707070" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12">对照基线：同集群 TensorFold 冷预填充为 4,365 tok/s；当前无损路径（PF_ACOMB=10 + PF_OVERLAP=7）达其 2.59×</text>
+</svg>

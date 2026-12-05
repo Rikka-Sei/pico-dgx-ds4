@@ -2,7 +2,8 @@
 
 本目录记录本分支在 4× NVIDIA DGX Spark（GB10, `sm_121a`）无交换机双轨 200G RoCE 环上的架构分析、理论推导、无损等价证明与实测数据。
 
-<p align="center"><img src="../assets/progress-commits.svg" alt="Commit-by-commit performance progression" width="100%"></p>
+<p align="center"><img src="../assets/progress-decode.svg" alt="Commit-by-commit decode performance progression" width="100%"></p>
+<p align="center"><img src="../assets/progress-prefill.svg" alt="Commit-by-commit prefill performance progression" width="100%"></p>
 
 | 编号 | 报告 | 类型 | 状态 | 核心结论 |
 |---|---|---|---|---|

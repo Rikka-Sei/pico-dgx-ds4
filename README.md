@@ -18,7 +18,8 @@
 
 <p align="center"><img src="assets/c16-nvfp4.svg" alt="Multi-user concurrency decode tok/s" width="100%"></p>
 <p align="center"><img src="assets/c1-nvfp4.svg" alt="Single-user decode tok/s" width="100%"></p>
-<p align="center"><img src="assets/progress-commits.svg" alt="Commit-by-commit performance progression" width="100%"></p>
+<p align="center"><img src="assets/progress-decode.svg" alt="Commit-by-commit decode performance progression" width="100%"></p>
+<p align="center"><img src="assets/progress-prefill.svg" alt="Commit-by-commit prefill performance progression" width="100%"></p>
 
 以下全部在 4× NVIDIA DGX Spark 无交换机双轨 200G RoCE 直连环上，使用 [`tools/bench/bench.py`](tools/bench/bench.py)（512 输出 token、贪婪解码 `temperature=0`、关闭前缀缓存（prefix cache））测得：
 

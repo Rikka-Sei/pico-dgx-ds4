@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 470" width="1280" height="470">
+  <rect width="1280" height="470" fill="#000000"/>
+  <rect x="24" y="24" width="1232" height="422" fill="none" stroke="#3a3a3a" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="58" y="64" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="21" font-weight="700">跨 Commit 解码（Decode）无损性能演进：单流 vs 多流分类对照</text>
+  <text x="58" y="89" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13">4× DGX Spark 无交换机双轨 200G RoCE 环 · 严格按并发路数分类标注（全部为 OEA=0 无损口径，512 输出 token，temperature=0）</text>
+
+  <line x1="628" y1="110" x2="628" y2="424" stroke="#282828" stroke-width="1.2"/>
+
+  <!-- ================= LEFT PANEL: SINGLE-STREAM (c = 1) ================= -->
+  <text x="58" y="128" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="700">A. 单流低延迟（c = 1 单用户，tok/s）</text>
+
+  <!-- Left Legend -->
+  <line x1="364" y1="123" x2="388" y2="123" stroke="#ffffff" stroke-width="2.5"/>
+  <circle cx="376" cy="123" r="3.5" fill="#ffffff"/>
+  <text x="394" y="127" fill="#e0e0e0" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12">Code 单流 (c=1)</text>
+
+  <line x1="498" y1="123" x2="522" y2="123" stroke="#9a9a9a" stroke-width="2.2" stroke-dasharray="6,3"/>
+  <rect x="507" y="120" width="6" height="6" fill="#9a9a9a"/>
+  <text x="528" y="127" fill="#a8a8a8" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12">Chat 单流 (c=1)</text>
+
+  <!-- Left Gridlines & Y Labels (70..170 tok/s -> y 360..152, 2.08 px per tok/s) -->
+  <g stroke="#222222" stroke-width="1">
+    <line x1="104" y1="152" x2="596" y2="152"/>
+    <line x1="104" y1="204" x2="596" y2="204"/>
+    <line x1="104" y1="256" x2="596" y2="256"/>
+    <line x1="104" y1="308" x2="596" y2="308"/>
+  </g>
+  <line x1="104" y1="360" x2="596" y2="360" stroke="#444444" stroke-width="1.2"/>
+  <g fill="#787878" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" text-anchor="end">
+    <text x="94" y="156">170</text>
+    <text x="94" y="208">145</text>
+    <text x="94" y="260">120</text>
+    <text x="94" y="312">95</text>
+    <text x="94" y="364">70</text>
+  </g>
+
+  <!-- Left Series 1: Code c=1 (112.0 -> 153.0 -> 153.0 -> 153.0 -> 153.0) -->
+  <!-- y = 360 - (v - 70) * 2.08: 112.0 -> 272.6, 153.0 -> 187.4 -->
+  <polyline points="150,272.6 252,187.4 354,187.4 456,187.4 558,187.4" fill="none" stroke="#ffffff" stroke-width="2.5"/>
+  <circle cx="150" cy="272.6" r="4.5" fill="#ffffff"/>
+  <circle cx="252" cy="187.4" r="4.5" fill="#ffffff"/>
+  <circle cx="354" cy="187.4" r="4.5" fill="#ffffff"/>
+  <circle cx="456" cy="187.4" r="4.5" fill="#ffffff"/>
+  <circle cx="558" cy="187.4" r="4.5" fill="#ffffff"/>
+  <g fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" text-anchor="middle">
+    <text x="150" y="259">112.0</text>
+    <text x="252" y="174">153.0</text>
+    <text x="354" y="174">153.0</text>
+    <text x="456" y="174">153.0</text>
+    <text x="558" y="174">153.0</text>
+  </g>
+
+  <!-- Left Series 2: Chat c=1 (84.5 -> 86.6 -> 86.6 -> 86.6 -> 86.6) -->
+  <!-- y = 360 - (v - 70) * 2.08: 84.5 -> 329.8, 86.6 -> 325.5 -->
+  <polyline points="150,329.8 252,325.5 354,325.5 456,325.5 558,325.5" fill="none" stroke="#9a9a9a" stroke-width="2.2" stroke-dasharray="7,3.5"/>
+  <rect x="146.5" y="326.3" width="7" height="7" fill="#9a9a9a"/>
+  <rect x="248.5" y="322.0" width="7" height="7" fill="#9a9a9a"/>
+  <rect x="350.5" y="322.0" width="7" height="7" fill="#9a9a9a"/>
+  <rect x="452.5" y="322.0" width="7" height="7" fill="#9a9a9a"/>
+  <rect x="554.5" y="322.0" width="7" height="7" fill="#9a9a9a"/>
+  <g fill="#b8b8b8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" text-anchor="middle">
+    <text x="150" y="348">84.5</text>
+    <text x="252" y="344">86.6</text>
+    <text x="354" y="344">86.6</text>
+    <text x="456" y="344">86.6</text>
+    <text x="558" y="344">86.6</text>
+  </g>
+
+  <!-- Left X-axis commit labels -->
+  <g text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#d0d0d0">
+    <text x="150" y="380">b5ae43e</text>
+    <text x="252" y="380">8ed6cbf</text>
+    <text x="354" y="380">889f693</text>
+    <text x="456" y="380">6c5a9ab</text>
+    <text x="558" y="380">07bb74e</text>
+  </g>
+  <g text-anchor="middle" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#787878">
+    <text x="150" y="398">NVFP4 初版</text>
+    <text x="252" y="398">MXFP4 折叠</text>
+    <text x="354" y="398">Prefill 原子</text>
+    <text x="456" y="398">Prefill 重叠</text>
+    <text x="558" y="398">Wide128 扩容</text>
+  </g>
+  <text x="58" y="426" fill="#707070" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11.5">注：后三次提交聚焦 Prefill 与高并发扩容，单流 c=1 尚未合入新改动（报告 05 专项优化中）</text>
+
+  <!-- ================= RIGHT PANEL: MULTI-STREAM BY FIXED CONCURRENCY ================= -->
+  <text x="658" y="128" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="700">B. 多流独立并发总吞吐（按路数分类，无损 OEA=0）</text>
+
+  <!-- Right Legend -->
+  <circle cx="670" cy="146" r="4" fill="#ffffff"/>
+  <text x="680" y="150" fill="#ffffff" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11.5">64 并发 (distinct 64)</text>
+
+  <line x1="812" y1="146" x2="834" y2="146" stroke="#d0d0d0" stroke-width="2.3"/>
+  <rect x="820" y="143" width="6" height="6" fill="#d0d0d0"/>
+  <text x="840" y="150" fill="#d0d0d0" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11.5">16 并发 (distinct 16)</text>
+
+  <line x1="974" y1="146" x2="996" y2="146" stroke="#888888" stroke-width="2.2" stroke-dasharray="6,3"/>
+  <polygon points="985,142 989,146 985,150 981,146" fill="#888888"/>
+  <text x="1002" y="150" fill="#989898" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11.5">4 并发 (distinct 4)</text>
+
+  <!-- Right Gridlines & Y Labels (100..500 tok/s -> y 360..168, 0.48 px per tok/s) -->
+  <g stroke="#222222" stroke-width="1">
+    <line x1="712" y1="168" x2="1226" y2="168"/>
+    <line x1="712" y1="216" x2="1226" y2="216"/>
+    <line x1="712" y1="264" x2="1226" y2="264"/>
+    <line x1="712" y1="312" x2="1226" y2="312"/>
+  </g>
+  <line x1="712" y1="360" x2="1226" y2="360" stroke="#444444" stroke-width="1.2"/>
+  <g fill="#787878" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" text-anchor="end">
+    <text x="702" y="172">500</text>
+    <text x="702" y="220">400</text>
+    <text x="702" y="268">300</text>
+    <text x="702" y="316">200</text>
+    <text x="702" y="364">100</text>
+  </g>
+
+  <!-- Right X coordinates: 758, 864, 970, 1076, 1182 -->
+  <!-- Series B1: 64-way distinct (only supported from 07bb74e: 471.1 -> y = 360 - 371.1*0.48 = 181.9) -->
+  <circle cx="1182" cy="181.9" r="5.5" fill="#ffffff"/>
+  <text x="1182" y="168" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" text-anchor="middle">471.1 (64路)</text>
+
+  <!-- Series B2: 16-way distinct (supported from 8ed6cbf: 348.9 -> 348.9 -> 348.9 -> 366.8) -->
+  <!-- y: 348.9 -> 360 - 248.9*0.48 = 240.5; 366.8 -> 360 - 266.8*0.48 = 231.9 -->
+  <polyline points="864,240.5 970,240.5 1076,240.5 1182,231.9" fill="none" stroke="#d0d0d0" stroke-width="2.4"/>
+  <rect x="860.5" y="237.0" width="7" height="7" fill="#d0d0d0"/>
+  <rect x="966.5" y="237.0" width="7" height="7" fill="#d0d0d0"/>
+  <rect x="1072.5" y="237.0" width="7" height="7" fill="#d0d0d0"/>
+  <rect x="1178.5" y="228.4" width="7" height="7" fill="#d0d0d0"/>
+  <g fill="#dcdcdc" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" text-anchor="middle">
+    <text x="864" y="228">348.9</text>
+    <text x="970" y="228">348.9</text>
+    <text x="1076" y="228">348.9</text>
+    <text x="1182" y="219">366.8 (16路)</text>
+  </g>
+
+  <!-- Series B3: 4-way distinct (supported on all commits: 141.1 -> 210.6 -> 210.6 -> 210.6 -> 213.5) -->
+  <!-- y: 141.1 -> 340.3; 210.6 -> 306.9; 213.5 -> 305.5 -->
+  <polyline points="758,340.3 864,306.9 970,306.9 1076,306.9 1182,305.5" fill="none" stroke="#888888" stroke-width="2.2" stroke-dasharray="6,3"/>
+  <polygon points="758,335.3 763,340.3 758,345.3 753,340.3" fill="#888888"/>
+  <polygon points="864,301.9 869,306.9 864,311.9 859,306.9" fill="#888888"/>
+  <polygon points="970,301.9 975,306.9 970,311.9 965,306.9" fill="#888888"/>
+  <polygon points="1076,301.9 1081,306.9 1076,311.9 1071,306.9" fill="#888888"/>
+  <polygon points="1182,300.5 1187,305.5 1182,310.5 1177,305.5" fill="#888888"/>
+  <g fill="#a4a4a4" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" text-anchor="middle">
+    <text x="758" y="328">141.1 (4路)</text>
+    <text x="864" y="295">210.6</text>
+    <text x="970" y="295">210.6</text>
+    <text x="1076" y="295">210.6</text>
+    <text x="1182" y="293">213.5 (4路)</text>
+  </g>
+
+  <!-- Right X-axis commit labels -->
+  <g text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#d0d0d0">
+    <text x="758" y="380">b5ae43e</text>
+    <text x="864" y="380">8ed6cbf</text>
+    <text x="970" y="380">889f693</text>
+    <text x="1076" y="380">6c5a9ab</text>
+    <text x="1182" y="380">07bb74e</text>
+  </g>
+  <g text-anchor="middle" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#787878">
+    <text x="758" y="398">上限 4 槽</text>
+    <text x="864" y="398">上限 16 槽</text>
+    <text x="970" y="398">上限 16 槽</text>
+    <text x="1076" y="398">上限 16 槽</text>
+    <text x="1182" y="398">上限 64 槽</text>
+  </g>
+  <text x="658" y="426" fill="#707070" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11.5">注：无损下折合单人 53.4 (4路) / 22.9 (16路) / 7.4 (64路) tok/s；开有损 OEA 时 4/16/48 路达 237 / 416 / 538</text>
+</svg>
