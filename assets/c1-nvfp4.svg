@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 510" width="1280" height="510">
+  
+  <defs>
+    <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse">
+      <rect x="1" y="1" width="2" height="2" fill="#2e2e2e"/>
+      <rect x="4" y="4" width="2" height="2" fill="#2e2e2e"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="510" fill="#000000"/>
+  <rect x="24" y="24" width="1232" height="462" fill="none" stroke="#3a3a3a" stroke-width="1.5"/>
+  <text x="64" y="68" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="22" font-weight="700">1 user: decode tok/s (3-prompt median)</text>
+  <text x="64" y="96" fill="#888888" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="14">4x DGX Spark (GB10) · Switchless 200G Dual-Rail Ring · temp 0 · tools/bench/bench.py</text>
+  
+  <text x="64" y="141" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">ours  code</text>
+  <rect x="270" y="126" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="126" width="389" height="20" fill="#ffffff"/>
+  <text x="708" y="141" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">153.0</text>
+  <text x="780" y="141" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">folded MXFP4 + 1-bit scale_code + stack4 + v2.8</text>
+
+  <text x="64" y="179" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="400">pico-dgx  code</text>
+  <rect x="270" y="164" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="164" width="374" height="20" fill="#8a8a8a"/>
+  <text x="708" y="179" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">147.0</text>
+  <text x="780" y="179" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">upstream README (200G RoCE switch)</text>
+
+  <text x="64" y="217" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="400">sglang  code</text>
+  <rect x="270" y="202" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="202" width="298" height="20" fill="#666666"/>
+  <text x="708" y="217" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">117.0</text>
+  <text x="780" y="217" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">SGLang TP4 reference</text>
+
+  <text x="64" y="255" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="400">nvfp4  base code</text>
+  <rect x="270" y="240" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="240" width="285" height="20" fill="#525252"/>
+  <text x="708" y="255" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">112.0</text>
+  <text x="780" y="255" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">unfolded NVFP4 L4 (before v2.8 flags)</text>
+
+  <text x="64" y="313" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">ours  chat</text>
+  <rect x="270" y="298" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="298" width="220" height="20" fill="#ffffff"/>
+  <text x="708" y="313" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">86.6</text>
+  <text x="780" y="313" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">folded MXFP4 + 1-bit scale_code + stack4 + v2.8</text>
+
+  <text x="64" y="351" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="400">nvfp4  base chat</text>
+  <rect x="270" y="336" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="336" width="215" height="20" fill="#787878"/>
+  <text x="708" y="351" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">84.5</text>
+  <text x="780" y="351" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">unfolded NVFP4 L4 (before v2.8 flags)</text>
+
+  <text x="64" y="389" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="400">pico-dgx  chat</text>
+  <rect x="270" y="374" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="374" width="214" height="20" fill="#8a8a8a"/>
+  <text x="708" y="389" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">84.0</text>
+  <text x="780" y="389" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">upstream README (200G RoCE switch)</text>
+
+  <text x="64" y="427" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="400">sglang  chat</text>
+  <rect x="270" y="412" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="412" width="163" height="20" fill="#525252"/>
+  <text x="708" y="427" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">64.0</text>
+  <text x="780" y="427" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">SGLang TP4 reference</text>
+  <text x="64" y="466" fill="#707070" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13">48.9K cold prefill: 10,429 tok/s (2.39x vs TensorFold 4,365 tok/s on the same cluster)</text>
+</svg>

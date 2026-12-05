@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400">
+  
+  <defs>
+    <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse">
+      <rect x="1" y="1" width="2" height="2" fill="#2e2e2e"/>
+      <rect x="4" y="4" width="2" height="2" fill="#2e2e2e"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="400" fill="#000000"/>
+  <rect x="24" y="24" width="1232" height="352" fill="none" stroke="#3a3a3a" stroke-width="1.5"/>
+  <text x="64" y="68" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="22" font-weight="700">Multi-user concurrency: total decode tok/s</text>
+  <text x="64" y="96" fill="#888888" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="14">4x DGX Spark (GB10) · Switchless 200G Dual-Rail RoCE Ring · 512 tok · temp 0 · tools/bench/bench.py</text>
+  
+  <text x="64" y="143" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">ours  copies 16</text>
+  <rect x="270" y="128" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="128" width="403" height="20" fill="#ffffff"/>
+  <text x="708" y="143" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">460.9</text>
+  <text x="780" y="143" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">16 users, repeated prompts (switch baseline: 441)</text>
+
+  <text x="64" y="185" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">ours  distinct 16</text>
+  <rect x="270" y="170" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="170" width="354" height="20" fill="#ffffff"/>
+  <text x="708" y="185" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">404.3</text>
+  <text x="780" y="185" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">16 distinct prompts (switch baseline: 413)</text>
+
+  <text x="64" y="227" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">ours  distinct 8</text>
+  <rect x="270" y="212" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="212" width="294" height="20" fill="#d0d0d0"/>
+  <text x="708" y="227" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">335.5</text>
+  <text x="780" y="227" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">8 distinct prompts (switch baseline: 345)</text>
+
+  <text x="64" y="269" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">ours  distinct 4</text>
+  <rect x="270" y="254" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="254" width="207" height="20" fill="#a8a8a8"/>
+  <text x="708" y="269" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">237.1</text>
+  <text x="780" y="269" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">4 distinct prompts (+68% vs base NVFP4)</text>
+
+  <text x="64" y="311" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="400">nvfp4  base 4</text>
+  <rect x="270" y="296" width="420" height="20" fill="url(#dots)"/>
+  <rect x="270" y="296" width="123" height="20" fill="#666666"/>
+  <text x="708" y="311" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700">141.1</text>
+  <text x="780" y="311" fill="#7c7c7c" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5">unfolded NVFP4 L4, 4 slots (before v2.8 flags)</text>
+  <text x="64" y="356" fill="#707070" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13">NVFP4 -> MXFP4 lossless fold (97.97% 1-bit scale_code) + wide64 + OEA + END_EARLY · switchless ring</text>
+</svg>

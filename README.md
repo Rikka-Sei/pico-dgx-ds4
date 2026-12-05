@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png?v=6" alt="pico-dgx-ds4: DeepSeek V4.1 Flash on 4x DGX Spark" width="100%">
+  <img src="assets/banner-nvfp4.svg" alt="pico-dgx-ds4: DeepSeek V4.1 Flash NVFP4 on 4x DGX Spark" width="100%">
 </p>
 
 <p align="center">
@@ -10,41 +10,37 @@
   <img src="https://img.shields.io/badge/license-MIT-bbbbbb?style=flat-square&labelColor=000000">
 </p>
 
-# pico-dgx-ds4 · NVFP4 全栈移植、零损折叠与无交换机 4× DGX Spark 极致优化实战
-
-> 本仓库基于 [Picom-code/pico-dgx-ds4](https://github.com/Picom-code/pico-dgx-ds4)（源自 [blaesus/dsgx10](https://github.com/blaesus/dsgx10)），完成了针对 **`nvidia/DeepSeek-V4.1-Flash-1017-NVFP4`**（含 **MXFP4 Engram** 与 **Safetensors Overlay 补丁叠加**）在 **4× NVIDIA DGX Spark（GB10, `sm_121a`）无交换机双轨 200G RoCE 直连环** 上的全栈 C++/CUDA/PTX 移植与深度性能优化。
->
-> 本文不只提供部署步骤，更重点复盘**我们亲手做完的工作、踩过的 CUDA 13.0 PTX/SASS 底层陷阱、对 169.87 亿个权重块穷举扫描后的“零损折叠”核心发现，以及为什么这套引擎能在 GB10 上跑到单流 153 tok/s、16 路并发 404–461 tok/s、冷 Prefill 10.4k tok/s**。原版英文 README 与上游文档完整折叠归档在页面最底部。
+基于 [Picom-code/pico-dgx-ds4](https://github.com/Picom-code/pico-dgx-ds4)（上游 [blaesus/dsgx10](https://github.com/blaesus/dsgx10)），适配 `nvidia/DeepSeek-V4.1-Flash-1017-NVFP4`、MXFP4 Engram 与 Safetensors Overlay，运行于 4× NVIDIA DGX Spark（GB10, `sm_121a`）无交换机双轨 200G RoCE 直连环。原版英文 README 折叠在页面底部。
 
 ---
 
-## 一、实测性能总览：无交换机直连环追平并局部超越带交换机基线
+## 一、实测数据
 
-<p align="center"><img src="assets/c16.png?v=6" alt="16-user throughput" width="80%"></p>
-<p align="center"><img src="assets/c1.png?v=6" alt="single-user throughput" width="80%"></p>
+<p align="center"><img src="assets/c16-nvfp4.svg" alt="Multi-user concurrency decode tok/s" width="80%"></p>
+<p align="center"><img src="assets/c1-nvfp4.svg" alt="Single-user decode tok/s" width="80%"></p>
 
-以下全部为我们自己在同一套 **4× NVIDIA DGX Spark 无交换机双轨 200G RoCE 直连环** 上，使用官方同口径压测脚本 [`tools/bench/bench.py`](tools/bench/bench.py)（512 output tokens、greedy `temperature=0`、关闭前缀缓存）测得的真实数据：
+以下全部在 4× NVIDIA DGX Spark 无交换机双轨 200G RoCE 直连环上，使用 [`tools/bench/bench.py`](tools/bench/bench.py)（512 output tokens、greedy `temperature=0`、关闭前缀缓存）测得：
 
-| 评测维度 | TensorFold（同集群已调优） | 我们的 NVFP4 初版（裸跑 4 槽） | 原仓 `pico-dgx-ds4`（**带 200G 交换机**） | **本次满血版（无交换机环 + 零损折叠 + v2.8）** |
+| 评测维度 | TensorFold（同集群） | NVFP4 初版（未折叠，4 槽） | 原仓基线（带 200G 交换机） | **本分支（无交换机环 + 零损折叠 + v2.8）** |
 |---|---:|---:|---:|---:|
-| **单用户 Chat（`c1` 中位数）** | — | 84.5 tok/s | 84.0 tok/s | **86.6 tok/s**（`+3.1%` 超越原仓） |
-| **单用户 Code（`c1` 中位数）** | — | 112.0 tok/s | 147.0 tok/s | **153.0 tok/s**（`+4.1%` 超越原仓） |
-| **4 路并发（`distinct 4`）** | — | 141.1 tok/s | — | **237.1 tok/s**（较初版暴涨 **`+68%`**） |
-| **8 路并发（`distinct 8`）** | — | — | 345 tok/s | **335.5 tok/s**（无交换机多一跳达 97.2%） |
-| **16 路并发（`distinct 16`）** | — | — | 413 tok/s | **404.3 tok/s**（无交换机多一跳达 97.9%） |
-| **16 路并发（`copies 16`）** | — | — | 441 tok/s | **460.9 tok/s**（`+4.5%` 超越原仓） |
-| **冷 Prefill（48K–87K tok）** | 4,365 tok/s | 10,313–10,528 tok/s | 10,800 tok/s | **10,429 tok/s**（TensorFold 的 **2.39×**） |
-| **10 KB BF16 All-Reduce** | — | 11.95 µs | 9.9 µs（交换机直连） / 12.3 µs（直连环） | **11.95 µs**（80 次/步仅 **0.96 ms**） |
+| **单用户 Chat（`c1` 中位数）** | — | 84.5 tok/s | 84.0 tok/s | **86.6 tok/s** |
+| **单用户 Code（`c1` 中位数）** | — | 112.0 tok/s | 147.0 tok/s | **153.0 tok/s** |
+| **4 路并发（`distinct 4`）** | — | 141.1 tok/s | — | **237.1 tok/s**（`+68%`） |
+| **8 路并发（`distinct 8`）** | — | — | 345 tok/s | **335.5 tok/s** |
+| **16 路并发（`distinct 16`）** | — | — | 413 tok/s | **404.3 tok/s** |
+| **16 路并发（`copies 16`）** | — | — | 441 tok/s | **460.9 tok/s** |
+| **冷 Prefill（48K–87K tok）** | 4,365 tok/s | 10,313–10,528 tok/s | 10,800 tok/s | **10,429 tok/s**（TensorFold 的 2.39×） |
+| **10 KB BF16 All-Reduce** | — | 11.95 µs | 9.9 µs（交换机） / 12.3 µs（直连环） | **11.95 µs**（80 次/步共 0.96 ms） |
 | **6-row DSpark 验证步耗时** | — | 34.8–35.9 ms | 34.8 ms | **32.85–33.70 ms** |
-| **单节点权重 / 上下文 / 槽位** | ~90 GiB RAM | 76.34 GiB / 256K / 4 | 72.38 GiB / 1M / 16 | **72.38 GiB / 1M / 16**（启动仅 **12 s**） |
+| **单节点权重 / 上下文 / 槽位** | ~90 GiB RAM | 76.34 GiB / 256K / 4 | 72.38 GiB / 1M / 16 | **72.38 GiB / 1M / 16**（启动 12 s） |
 
 ---
 
-## 二、先理解底座：为什么这套引擎在 GB10 上能快出两倍？
+## 二、硬件约束与架构分析
 
-NVIDIA DGX Spark（GB10）是一颗极度特殊的芯片：**128 GB 统一内存（LPDDR5X 实测带宽仅 ~235 GB/s）+ 极强的 Blackwell FP4/FP8 Tensor Core 算力 + 双端口 200G ConnectX-7**。通用推理框架（vLLM / SGLang / NCCL）在它上面跑慢，本质上是撞上了三堵墙：框架调度开销、NCCL 在无交换机环上的高延迟，以及 235 GB/s 的内存带宽墙。
+NVIDIA DGX Spark（GB10）的硬件配置为 128 GB 统一内存（LPDDR5X 实测带宽约 235 GB/s）、Blackwell FP4/FP8 Tensor Core 与双端口 200G ConnectX-7。在四节点 TP=4 推理场景下，性能瓶颈主要来自三处：通用框架的调度开销、无交换机环上的小消息集合通信延迟，以及 235 GB/s 的内存带宽上限。
 
-这套从零用 C++/CUDA 内联 PTX + `ibverbs` + Rust 写的引擎，用四个核心设计把硬件榨干到了物理底线：
+上游引擎（C++/CUDA 内联 PTX + `ibverbs` + Rust）围绕上述三处约束做了针对性实现：
 
 ```mermaid
 flowchart LR
@@ -60,121 +56,117 @@ flowchart LR
     Ring --- Kernel
 ```
 
-1. **绕开 NCCL，用 `ibverbs` + CPU Proxy 打出 11.95 µs 环形 All-Reduce**：单步 Decode 需要 80 次小包 All-Reduce（每次 10 KB），NCCL 在无交换机环上延迟极高；这里用纯 `ibverbs` RC QP + 独立 CPU Proxy 接力中继，把 80 次通信压到 **0.96 ms/步**，百万次随机压力测试 **0 错误字**。
-2. **围绕 235 GB/s 带宽墙做“比特级抠字节”**：所有权重离线预排布为 Tensor Core / GEMV 访存友好的 `L1/L2/L3/L4` 瓦片，且对 MoE scale 做 **1-bit `scale_code` 无损压缩**、对词表头做指数位压缩，并用独立 Side Stream 在通信空窗期做 **L2 预取**。
-3. **CED（因果编码-解码）让冷 Prefill 直接起飞**：DeepSeek-V4.1-Flash 的前 20 层编码器过全量 prompt，后 20 层解码器只需对最后 128 个 token 回放 SWA 窗口，配合序列并行与计算-通信掩盖，冷 Prefill 冲到 **10.4k–10.5k tok/s**。
-4. **DSpark 推测解码 + Wide64 宽步引擎**：单用户靠模型自带的 3 层 DSpark 草稿模块一次验证多达 5–7 个 token；高并发（8–16 路）时，每步聚合 17–64 行自动切入 Tensor Core GEMM（`moe_prefill`），让被读入显存的专家被多路请求共同复用。
+1. **基于 `ibverbs` 与 CPU Proxy 的环形集合通信**：单步 Decode 包含 80 次 10 KB 级 All-Reduce。引擎绕过 NCCL，使用 RC QP 与常驻 CPU Proxy 进行邻接转发，本集群实测 10 KB BF16 All-Reduce 延迟为 11.95 µs（80 次累计约 0.96 ms/步），100 万次随机校验错误字数为 0。
+2. **面向 235 GB/s 带宽上限的权重排布与压缩**：权重离线转为 `L1/L2/L3/L4` 访存瓦片；对 MoE 缩放因子采用 1-bit `scale_code` 无损编码，对 LM Head 指数位做压缩编码，并利用辅助流在通信间隙执行 L2 预取。
+3. **CED（因果编码-解码）预填充路径**：前 20 层编码器处理完整输入，后 20 层解码器仅对末尾 128 个 token 回放 SWA 窗口，结合序列并行与通信掩盖，本集群 48.9K token 冷 Prefill 实测吞吐为 10,429 tok/s（注：该数字基于重复技术段落构造的长输入测得）。
+4. **DSpark 推测解码与 Wide64 宽步执行**：单流场景依赖模型自带的 3 层 DSpark 草稿头单步验证多个 token；多流场景下，当单步合并行数达到 17–64 行时，切换至 Tensor Core GEMM（`moe_prefill`），以提高被加载专家的批内复用率。
 
 ---
 
-## 三、核心干货：我们做了什么、发现了什么、踩了哪些坑？
+## 三、NVFP4 适配与实验记录
 
-上游代码原本只支持 DeepSeek 原生 **MXFP4 权重 + FP8 Engram**。当我们要把 **`nvidia/DeepSeek-V4.1-Flash-1017-NVFP4`**（及其配套的 MXFP4 Engram 和 Safetensors 补丁）搬上 4× DGX Spark 时，我们经历了**从“硬核手写全套 `sm_121a` NVFP4 内核”到“逆向发现 169.87 亿块零损折叠突破”**的完整工程闭环。
+上游代码面向 DeepSeek 原生 MXFP4 权重与 FP8 Engram。本分支针对 `nvidia/DeepSeek-V4.1-Flash-1017-NVFP4` 在 4× DGX Spark 无交换机环上的适配与分析记录如下。
 
-### 发现一（最大收获）：对 169.87 亿个权重块穷举扫描后的“NVFP4 零损折叠”突破
+### 3.1 权重 Scale 分布分析与 NVFP4 → MXFP4 折叠
 
-当我们第一版纯 NVFP4 内核跑通、单测全部 `cos=1.000000` 后，实测发现了一个耐人寻味的现象：
-- NVFP4 版的单行 `k=1` Decode 步耗时为 **19.56 ms**，比原仓 MXFP4 基线（18.0 ms）慢了约 **1.5 ms（~8.5%）**；
-- 每节点 `.dsw` 权重文件达到 **76.34 GiB**，比 MXFP4 多吃掉 **3.96 GiB 显存**。
+在完成第一版原生 NVFP4 内核（单元精度 `cos=1.000000`）后的端到端测试中，观察到两组与原仓 MXFP4 基线的差异：
+- 单行 `k=1` Decode 步耗时为 19.56 ms，较原仓 MXFP4 基线（18.0 ms）增加约 1.5 ms（约 8.5%）；
+- 单节点 `.dsw` 文件大小为 76.34 GiB，较原仓 MXFP4（72.38 GiB）增加 3.96 GiB。
 
-从物理带宽算账很直白：NVFP4 每 **16** 个权重存 1 字节 `ue4m3` scale（每权重 `0.5625 B`），而原仓 MXFP4 每 **32** 个权重存 1 字节 `ue8m0` scale 且进一步压成了 1-bit `scale_code`（等效 `0.504 B/weight`）。
+按存储结构估算，NVFP4 每 16 个权重保存 1 字节 `ue4m3` scale（0.5625 B/weight），而原仓 MXFP4 每 32 个权重保存 1 字节 `ue8m0` scale 且在加载时以 1-bit `scale_code` 编码（等效约 0.504 B/weight）。在受限于内存带宽的单行 Decode 场景下，这部分额外读取量对应了延迟差异。
 
-但我们没有就此认命，而是顺手写了个脚本去查这个 NVFP4 checkpoint 里的 `ue4m3` scale 数值分布，想看看能否做 4-bit 字典压缩——**结果看到了令人震惊的一幕**。我们随即用 12 线程 C++ 程序对**全部 40 层 × 384 专家 × 3 矩阵（46,080 个张量、16,986,931,200 个 32-element 权重块）做了 100% 穷举扫描**：
+为评估 `ue4m3` scale 是否存在低熵压缩空间，我们使用 12 线程 C++ 程序对全部 40 层 × 384 专家 × 3 矩阵（共 46,080 个张量、16,986,931,200 个 32-element 块）做了全量统计，结果如下：
 
 ```text
 Scanning 40 shards, 46080 expert weight_scale tensors...
 DONE! Total 32-elem blocks: 16,986,931,200
-  bad_mant  (m != 0)          : 0          <-- 所有 ue4m3 的 3 位尾数全部为 0！
-  bad_pair  (s[2i] != s[2i+1]): 0          <-- 所有相邻 16-elem scale 100% 成对相等！
-  bad_ws2   (non-pow2 ws2)    : 0          <-- 所有 F32 weight_scale_2 全是精确 2 的幂次！
+  bad_mant  (m != 0)          : 0          # 所有 ue4m3 的 3 位尾数均为 0
+  bad_pair  (s[2i] != s[2i+1]): 0          # 相邻成对 16-elem scale 均相等
+  bad_ws2   (non-pow2 ws2)    : 0          # 所有 F32 weight_scale_2 均为 2 的幂次
   bad_range (ue8m0 out 0..254): 0
 Top folded ue8m0 byte values:
   ue8m0=120:  58.700% (9,971,340,486)
-  ue8m0=121:  41.206% (6,999,649,568)      <-- 99.906% 精准落在 {120, 121}！
+  ue8m0=121:  41.206% (6,999,649,568)      # 99.906% 位于 {120, 121}
 ```
 
-**数学推论（100% 比特级零损失）**：
-在这个官方 NVFP4 checkpoint 中，每一个 32 元素块的真实缩放因子都严格满足：
+由上述统计可知，在该 checkpoint 中，每个 32 元素块的有效缩放因子满足：
 
 $$\text{scale}_{\text{eff}} = \text{ue4m3}(e, 0) \times \text{weight\_scale\_2} = 2^{(e - 7)} \times 2^{e_2} = 2^{(e - 7 + e_2)} \equiv \text{ue8m0}\big(e - 7 + e_2 + 127\big)$$
 
-也就是说，NVIDIA 发布该 NVFP4 权重时，实际上是将 DeepSeek 原生 32-element `ue8m0` MXFP4 权重无损重封装成了“成对重复的纯 2 幂 `ue4m3` + 2 幂 `weight_scale_2`”。
+这表明该版本 NVFP4 权重在数值上等价于原 32-element `ue8m0` MXFP4 权重向 NVFP4 容器格式的无损重封装。
 
-**我们的工程落地（双轨兼顾，绝不删真 NVFP4 支持）**：
+基于此，本分支采用了“严格校验后折叠 + 保留原生 NVFP4 回退”的双路径设计：
 
 ```mermaid
 flowchart TD
     IN["NVFP4 Checkpoint (.safetensors + Overlay)"] --> C["dsw_convert<br/>生成 L3 权重 + L4 ue4m3 scale + F32 ws2"]
-    C --> CHK{"dsw_fold_mxfp4 严格全量检验<br/>m==0 & s[2i]==s[2i+1] & pow2(ws2)?"}
-    CHK -->|"100% 通过 (如 V4.1-Flash-1017-NVFP4)"| MX["零损折叠为原生 L3 ue8m0<br/>76.34 -> 72.38 GiB (-3.96 GiB/节点)<br/>自动激活 97.97% 1-bit scale_code"]
-    CHK -->|"任意块不满足 (真非 2 幂 NVFP4 权重)"| NV["自动走原生 NVFP4 核函数路径<br/>sm_121a mxf4nvf4 + 动态行缩放"]
-    MX --> RUN["统一由 dsgb10_rank 加载运行"]
+    C --> CHK{"dsw_fold_mxfp4 全量校验<br/>m==0 & s[2i]==s[2i+1] & pow2(ws2)?"}
+    CHK -->|"全部满足 (如 V4.1-Flash-1017-NVFP4)"| MX["无损折叠为 L3 ue8m0<br/>76.34 -> 72.38 GiB (-3.96 GiB/节点)<br/>加载时启用 1-bit scale_code (97.97%)"]
+    CHK -->|"存在不满足块 (一般非 2 幂 NVFP4 权重)"| NV["保留 L4，走原生 NVFP4 核函数路径<br/>sm_121a mxf4nvf4 + 动态行缩放"]
+    MX --> RUN["由 dsgb10_rank 统一加载"]
     NV --> RUN
 ```
 
-- 新增零损原位折叠工具 [`dsw_fold_mxfp4`](ds41f-4xgx10-switchless/engine/weights/fold_mxfp4.cpp)：直接以 `O_DIRECT` 在四台节点本地 NVMe 上**并行执行**，**无需重新跨网传 300 GB 权重**，**44 秒**完成四节点 `76.34 GiB → 72.38 GiB` 折叠与 GPU 全量 CRC32C 校验；
-- 折叠后每节点立省 **3.96 GiB 显存**（足以在 128 GB 内存下开满 **1M 上下文 + 16 并发槽位 + 12 GiB 会话缓存**），并自动激活引擎原生 **1-bit `scale_code`**（579.4 MiB，编码率 **97.97%**），把 MoE scale 读取带宽砍掉近 **8 倍**！
-
-> **给其他开发者的启发**：在 Blackwell 上部署所谓“NVFP4”社区/官方转换权重前，**强烈建议先跑一遍 scale 分布与成对一致性检查**。如果它本质上是 MXFP4 重封装，零损折叠回 `ue8m0` + 1-bit scale 编码可以直接白嫖近 10% 的内存带宽与数 GB 显存；如果不是，则无缝回退到下面的真 NVFP4 内核。
+- 工具实现：[`dsw_fold_mxfp4`](ds41f-4xgx10-switchless/engine/weights/fold_mxfp4.cpp) 以 `O_DIRECT` 在四节点本地 NVMe 上并行执行原位折叠，无需二次跨网传输 300 GB 权重，四节点合计耗时约 44 秒（含 GPU 侧 `dsw_load --verify-crc` 校验）。
+- 实测变化：每节点权重文件由 76.34 GiB 降至 72.38 GiB，加载时 `scale_code` 占用 579.4 MiB、编码覆盖率 97.97%，128 GB 内存下可稳定配置 1M 上下文、16 槽位与 12 GiB 会话缓存。
+- 讨论：对于其他在 Blackwell 上发布的 NVFP4 转换权重，建议先检验其 scale 的尾数分布与成对一致性；若满足纯 2 幂且成对相等条件，折叠回 `ue8m0` 并结合低比特 scale 编码可降低约 10% 的权重带宽开销；若为真正的 16-element 非 2 幂量化，则应走下方实现的原生 NVFP4 路径。
 
 ---
 
-### 实践二：从零手写 `sm_121a` 原生 NVFP4 MoE 内核与 CUDA 13.0 底层踩坑实录
+### 3.2 `sm_121a` NVFP4 MoE 核函数实现与编译器问题记录
 
-为了完整支持任意真 NVFP4 checkpoint（包括未来非 2 的幂次 `ue4m3` scale），我们在 [`moe.cu`](ds41f-4xgx10-switchless/engine/kernels/moe.cu)、[`prefill.cu`](ds41f-4xgx10-switchless/engine/kernels/prefill.cu) 和 [`common.cuh`](ds41f-4xgx10-switchless/engine/kernels/common.cuh) 中手写了全套 `sm_121a` `mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64` 核函数（覆盖 Decode 1–8 行、16 行宽批、Grouped `moe_rows` 以及 Prefill 融合/非融合/分组全部 9 条路径），并新增了独立单元测试 [`test_nvfp4_moe.cu`](ds41f-4xgx10-switchless/engine/kernels/tests/test_nvfp4_moe.cu)。
+为保证对一般 NVFP4 权重（含非 2 幂 `ue4m3` scale）的兼容性，本分支在 [`moe.cu`](ds41f-4xgx10-switchless/engine/kernels/moe.cu)、[`prefill.cu`](ds41f-4xgx10-switchless/engine/kernels/prefill.cu) 与 [`common.cuh`](ds41f-4xgx10-switchless/engine/kernels/common.cuh) 中实现了基于 `mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64` 的 Decode（1–8 行、16 行宽批）、`moe_rows` 与 Prefill（融合、非融合、分组）核函数，并配套单元测试 [`test_nvfp4_moe.cu`](ds41f-4xgx10-switchless/engine/kernels/tests/test_nvfp4_moe.cu)。
 
-#### 关键量化与双精度设计
-1. **无静态 `input_scale` 的动态行量化（`fp8_to_nvfp4`）**：对每行激活计算 $g_x = \max(\text{row\_amax}, 10^{-6}) / (6 \times 448)$，做到零截断、零下溢，不依赖离线校准缩放因子；
-2. **SwiGLU 中间态零开销定标**：由于 DeepSeek 的 SwiGLU 门控限幅保证了 $|h| \le 100.0$，我们采用固定全局缩放 $g_h = 1/24$（最大表示范围 $6 \times 448 / 24 = 112.0 > 100.0$），无需二次归约即可将 `h` 打包进原有的 576 B 槽位（288 B `e2m1x2` + 36 B `ue4m3`），再在 `moe_down` 出口统一乘以 `rw * (1/24) * ws2_2[e]`；
-3. **主模型 NVFP4 + DSpark 草稿 MXFP4 双格式共存**：该 checkpoint 中 `mtp.0..2` 的 DSpark 草稿专家仍是原生 MXFP4（`I8 + F8_E8M0`），因此我们在 `MoeWeights` 中通过 `is_nvfp4()` 按层自动分派，一套二进制同时服务两种格式。
+#### 量化与多格式共存处理
+1. **激活行级动态缩放（`fp8_to_nvfp4`）**：对每行激活计算 $g_x = \max(\text{row\_amax}, 10^{-6}) / (6 \times 448)$，不依赖离线静态 `input_scale`。
+2. **SwiGLU 中间态固定定标**：由于门控限幅使得 $|h| \le 100.0$，选用固定全局缩放 $g_h = 1/24$（表示上限 $6 \times 448 / 24 = 112.0 > 100.0$），可将中间结果直接写入现有 576 B 槽位（288 B `e2m1x2` + 36 B `ue4m3`），在 `moe_down` 写回前统一乘以 `rw * (1/24) * ws2_2[e]`。
+3. **主模型与草稿模型混合格式**：该 checkpoint 的 `mtp.0..2` DSpark 专家保持原生 MXFP4（`I8 + F8_E8M0`），因此在 `MoeWeights` 中通过 `is_nvfp4()` 按层分派，使两种格式可在同一执行路径中共存。
 
-#### 两个极其隐蔽的 CUDA 13.0 / `sm_121a` 底层陷阱（实打实的血泪教训）
+#### CUDA 13.0 / `sm_121a` 调试记录
 
-1. **陷阱 1：`ptxas` 生成奇数统一寄存器 `desc[UR1]` 导致 `an illegal instruction was encountered`**
-   - **现象**：在 `k_moe_up_p_nvfp4` 预填充核函数中，写了一句看似完全正常的条件加载 `if (tid < kTileRows) cp_async16<true>(...)`，在 GB10 上一跑就报 `illegal instruction`。
-   - **定位**：反汇编 SASS（`cuobjdump --dump-sass`）发现 CUDA 13.0 `ptxas` 生成了：
+1. **问题 1：`ptxas` 分配奇数统一寄存器 `desc[UR1]` 引发 `illegal instruction`**
+   - **现象**：在 `k_moe_up_p_nvfp4` 中使用条件加载 `if (tid < kTileRows) cp_async16<true>(...)` 时，运行时触发 `an illegal instruction was encountered`。
+   - **分析**：通过 `cuobjdump --dump-sass` 观察到 CUDA 13.0 `ptxas` 生成了如下指令：
      ```sass
      LDGSTS.E.BYPASS.128 [R15+UR0], desc[UR1][R4.64], !P6 ;
      ```
-     Blackwell 硬件要求 64 位 L2 Cache 描述符必须位于**偶数统一寄存器对**（`UR0/UR2/UR4...`），而 `ptxas` 在带谓词分支的 `cp.async` 路径下错误分配了奇数 `UR1`！
-   - **解法**：改写为**无分支的 128 线程 `cp_async8<H>`**（`r = tid >> 1, h8 = tid & 1`），重新反汇编验证整个二进制中奇数 `desc[UR]` 命中数为 **0**，问题彻底根除。
+     Blackwell 要求 64 位 L2 Cache 描述符对齐到偶数统一寄存器对，带谓词的 `cp.async` 路径触发了奇数 `UR1` 分配。
+   - **处理**：将加载改写为无分支 128 线程 `cp_async8<H>`（`r = tid >> 1, h8 = tid & 1`），重新反汇编确认二进制中奇数 `desc[UR]` 出现次数为 0。
 
-2. **陷阱 2：`mma.sync.aligned` 缺少 `volatile` 被编译器下沉进 `if (live)` 分支，导致 `M=1..7` 静默算错、`M=8` 却恰好全对**
-   - **现象**：单元测试中 `M=8` 时 `cos=1.000000`，但只要 `M=1..7` 结果就完全发散！
-   - **定位**：`mma_nvfp4` 最初写成了 `asm(...)` 而非 `asm volatile(...)`。在 `k_moe_down_nvfp4<8, 4>` 中，当 `g < M`（`live`）不满足时，输出不会写回，于是 `nvcc` 聪明地把 `mma.sync.aligned` **优化下沉到了 `if (live)` 分支内部**——然而 warp-level MMA 要求全部 32 条 lane 协同参与，非活跃 lane（`g >= M`）被跳过后不再向活跃 lane 贡献 B 矩阵列，导致 `M < 8` 时结果静默损坏！
-   - **解法**：将 [`common.cuh`](ds41f-4xgx10-switchless/engine/kernels/common.cuh) 中的 `mma_nvfp4` 改为 `asm volatile(...)` 禁止编译器做分支下沉。修复后 `test_nvfp4_moe` 全部 9 组测试（含 `M=1`、极小值 `1e-3`、极大值 `25.0`、全零行、`M=5/12/16/32/64/128` 与 `dgrp=4`）**100% 通过，全数 `cos=1.000000, relL2=0.000000, nans=0`**。
-
----
-
-### 实践三：MXFP4 Engram 适配与 Safetensors Overlay 零侵入补丁叠加
-
-1. **MXFP4 Engram 全链路适配**（[`engram.h`](ds41f-4xgx10-switchless/engine/engram/engram.h)、[`pack.cpp`](ds41f-4xgx10-switchless/engine/engram/tools/pack.cpp)、[`ops.cu`](ds41f-4xgx10-switchless/engine/model/ops.cu)）：
-   - NVFP4 checkpoint 配套的 `layers.{1,14}.engram.embed` 是 **MXFP4 格式**（每行 `128 B U8 + 8 B F8_E8M0 = 136 B/row`，相比原版 FP8 的 `264 B/row` 直接减半！）；
-   - 每个节点的两份 Engram 分片从 **50.7 GiB 降至 24.3 GiB**，NVMe 磁盘占用和 `io_uring` 查表读取带宽双双减半，并在 GPU 侧实现了位精确的 `e2m1 → e4m3` 查表解包；
-   - 通过 `make_hashmap_stdlib.py` 校验 `engram_hashmap.bin` 的 SHA-256（`2405ae1d...123b02e`）与引擎基线逐字节一致。
-
-2. **Safetensors Overlay 零侵入叠加机制**（[`safetensors.cpp`](ds41f-4xgx10-switchless/engine/weights/safetensors.cpp)）：
-   - 面对 500+ GB 的主权重目录，如果需要应用微调补丁（例如我们在实测中叠加的 `wo_b_l10_35_1017.safetensors`，覆写第 10–35 层共 **52 个 `wo_b` 张量**），传统做法要复制/改写整份 shard。
-   - 我们让 `Checkpoint::open()` 自动识别目录中不在 `model.safetensors.index.json` 内的额外 `.safetensors` 文件作为 Overlay 层按张量名覆盖，**不改动原主权重任何字节**，转换器 `dsw_convert` 与校验器 `dsw_verify` 均透明生效并打印覆写数量（`checkpoint overlay: ... (52 tensors overridden)`）。
+2. **问题 2：`mma.sync.aligned` 未声明 `volatile` 导致的分支下沉错算**
+   - **现象**：`test_nvfp4_moe` 在 `M=8` 时输出与参考一致（`cos=1.000000`），但在 `M=1..7` 时出现明显数值误差。
+   - **分析**：`mma_nvfp4` 初始实现使用了不带 `volatile` 的 `asm(...)`。在 `k_moe_down_nvfp4<8, 4>` 中，`g >= M` 的 lane 不会将累加结果写回共享内存，编译器遂将 `mma.sync.aligned` 下沉至 `if (live)` 分支内；由于 warp 级 MMA 需要全部 32 条 lane 共同提供操作数，非活跃 lane 被跳过后破坏了活跃 lane 所需的 B 矩阵列。
+   - **处理**：在 [`common.cuh`](ds41f-4xgx10-switchless/engine/kernels/common.cuh) 中将 `mma_nvfp4` 改为 `asm volatile(...)`。修改后 `test_nvfp4_moe` 全部 9 组测试（涵盖 `M=1`、小幅值 `1e-3`、大幅值 `25.0`、零行以及 `M=5/12/16/32/64/128` 与 `dgrp=4`）均通过，与 W4A4 参考对比 `cos=1.000000, relL2=0.000000, nans=0`。
 
 ---
 
-### 实践四：无交换机双轨 `/31` RoCE 环实战与 v2.8 并发性能跃迁
+### 3.3 MXFP4 Engram 与 Safetensors Overlay
 
-1. **反向成环（`f1 → f0`）零改线对接**：
-   - 我们的 4× DGX Spark 集群采用双轨 `/31` 点对点直连（`rocep1s0f*` 与 `roceP2p1s0f*`，MTU 9000，`GID_INDEX=3`），物理线缆恰好是 `f1` 指向下一跳、`f0` 指向上一跳（与原仓 `homelab.conf` 相反）。
-   - 直接在集群配置 [`fleet/dgx4-nvfp4.conf`](ds41f-4xgx10-switchless/fleet/dgx4-nvfp4.conf) 中将 `NEXT_DEV0/1` 设为 `*f1`、`PREV_DEV0/1` 设为 `*f0`，无需拔插任何一根 200G DAC 线，实测 `ring_test` 100 万次随机集合通信 **4 节点错误字数 `0 0 0 0`**、10 KB All-Reduce **11.95 µs**、队列满重试 **0 次**。
+1. **MXFP4 Engram 支持**（[`engram.h`](ds41f-4xgx10-switchless/engine/engram/engram.h)、[`pack.cpp`](ds41f-4xgx10-switchless/engine/engram/tools/pack.cpp)、[`ops.cu`](ds41f-4xgx10-switchless/engine/model/ops.cu)）：
+   - 该 NVFP4 checkpoint 的 `layers.{1,14}.engram.embed` 采用 MXFP4 存储（每行 `128 B U8 + 8 B F8_E8M0 = 136 B/row`，约为原版 FP8 `264 B/row` 的一半）。
+   - 单节点两份分片体积由 50.7 GiB 降至 24.3 GiB，对应减少了磁盘占用与 `io_uring` 读取字节数；GPU 端以查表方式实现位精确的 `e2m1 → e4m3` 解包。`make_hashmap_stdlib.py` 生成的 `engram_hashmap.bin` 经 SHA-256（`2405ae1d...123b02e`）校验与上游一致。
 
-2. **为什么 4 路并发从 141.1 暴涨到 237.1 tok/s（+68%），16 路冲上 404–461 tok/s？**
-   - `pico-dgx-ds4` v2.8 的绝大多数高并发与单流优化开关**默认均为关闭**。裸跑 `--slots 4` 时，4 路并发每步 ~10.3 行仍走低 batch 带宽受限核，384 专家激活去重数激增但复用率低，聚合仅 141.1 tok/s。
-   - 开启全套 v2.8 满血参数（并在无交换机直连环上正确排除仅适用于交换机的 `DSGB10_RING_DIRECT=2` 与 `DSGB10_RING_RSBAL=1`）后，各项特性协同生效：
-     - **多并发宽步与调度（无损）**：`--max-ctx 1048576 --slots 16 --big-slots 4`、`DSGB10_WIDE=64`（17–64 行切 Tensor Core GEMM `moe_prefill`）、`DSGB10_BUDGET=1`、`DSGB10_DRAFT1=6`、`DSGB10_END_EARLY=1`（先结束的请求立即发 `[DONE]` 消除拖尾）、`DSGB10_WIDE_SH=1`、`DSGB10_WIDE_AR=2`；
-     - **单流 Stack4 + v2（无损）**：`--draft-head4 --draft-markov8`、`DSGB10_CF_MLP=cfmlp_cml.bin`、`DSGB10_CERT=1`（认证式 LM Head）、`DSGB10_L2PF=...`（L2 异步预取）、`DSGB10_PF_TUNE=hc,small,down`、`DSGB10_DRAFT_MAX=7`、`DSGB10_GATE_SEP=1`、`DSGB10_GSAMPLE=1`、`DSGB10_COPY=1`（配合前端 `--prediction` 实现文件重写级复制起草）；
-     - **可选微损多用户专家重路由**：`DSGB10_OEA=4,12,9`（多并发 9 行以上向批内高频核心专家收敛；如追求 100% 严格无损多用户路由，移除此环境变量即可）。
+2. **Safetensors Overlay 机制**（[`safetensors.cpp`](ds41f-4xgx10-switchless/engine/weights/safetensors.cpp)）：
+   - 当需要在 500+ GB 主权重目录上叠加局部权重补丁（例如本实验叠加的 `wo_b_l10_35_1017.safetensors`，覆盖第 10–35 层共 52 个 `wo_b` 张量）时，`Checkpoint::open()` 会自动加载目录中未列于 `model.safetensors.index.json` 的额外 `.safetensors` 文件并按张量名覆盖，无需修改原始分片。`dsw_convert` 与 `dsw_verify` 均支持该机制并在日志中输出覆写张量数。
 
 ---
 
-## 四、完整复现指南（4× NVIDIA DGX Spark 无交换机直连环）
+### 3.4 双轨 `/31` 无交换机环与并发参数对照
+
+1. **反向成环（`f1 → f0`）适配**：
+   - 本集群 4× DGX Spark 通过双轨 `/31` 点对点直连（`rocep1s0f*` 与 `roceP2p1s0f*`，MTU 9000，`GID_INDEX=3`），实际接线方向为 `f1` 连向下一跳、`f0` 连向上一跳（与 `fleet/homelab.conf` 相反）。在 [`fleet/dgx4-nvfp4.conf`](ds41f-4xgx10-switchless/fleet/dgx4-nvfp4.conf) 中对应互换 `NEXT_DEV*` 与 `PREV_DEV*` 即可完成适配，无需改动物理线缆。`ring_test` 实测 100 万次随机集合通信错误字数为 `0 0 0 0`，10 KB All-Reduce 为 11.95 µs，队列满重试为 0。
+
+2. **并发吞吐变化原因（4 路 141.1 → 237.1 tok/s，16 路 404.3–460.9 tok/s）**：
+   - `pico-dgx-ds4` v2.8 的多项并发与单流优化开关默认关闭。仅开启 `--slots 4` 时，4 路并发每步约 10.3 行，在 384 专家 MoE 中每层去重激活专家数较多且复用率偏低，受限于内存带宽，聚合吞吐为 141.1 tok/s（与上游 `CHANGES.md` 中 4 路 131–148 tok/s 的量级接近）。
+   - 结合零损折叠并启用 v2.8 参数组（无交换机环需排除依赖交换机一跳直达的 `DSGB10_RING_DIRECT=2` 与 `DSGB10_RING_RSBAL=1`）后，各组参数作用如下：
+     - **并发与宽步（无损）**：`--max-ctx 1048576 --slots 16 --big-slots 4`、`DSGB10_WIDE=64`、`DSGB10_BUDGET=1`、`DSGB10_DRAFT1=6`、`DSGB10_END_EARLY=1`、`DSGB10_WIDE_SH=1`、`DSGB10_WIDE_AR=2`；
+     - **单流优化（无损）**：`--draft-head4 --draft-markov8`、`DSGB10_CF_MLP=cfmlp_cml.bin`、`DSGB10_CERT=1`、`DSGB10_L2PF=...`、`DSGB10_PF_TUNE=hc,small,down`、`DSGB10_DRAFT_MAX=7`、`DSGB10_GATE_SEP=1`、`DSGB10_GSAMPLE=1`、`DSGB10_COPY=1`；
+     - **专家重路由（可选，有损）**：`DSGB10_OEA=4,12,9` 在 9 行以上的多用户步中将路由偏向批内高频核心专家以提高吞吐；若要求多用户路由严格保持原模型行为，移除该项即可。
+   - **测量说明**：本文 `c1` 数据为 `bench.py c1 3` 的 3 轮中位数，单轮间存在 ±3 tok/s 左右波动；更严格的统计对比建议提高轮次（如 `c1 27`）或运行完整 SPEED-Bench。
+
+---
+
+## 四、构建、部署与复现（4× DGX Spark 无交换机环）
 
 ### 1. 环境前置检查
 - 4 台 NVIDIA DGX Spark（GB10, 128 GB），Ubuntu 24.04，CUDA 13.0（`/usr/local/cuda-13.0`），CMake ≥ 3.28，g++ 13.3，`libibverbs-dev`，Rust 工具链（`rustup` stable，用于编译 `dsfront`）。
@@ -249,7 +241,7 @@ for r in 0 1 2 3; do
 done
 
 # 3) 分发 rank1..3 权重、Engram 分片、engram_hashmap.bin、cfmlp_cml.bin 与 dsw_fold_mxfp4 到对应节点
-#    （直连节点可走 200G RoCE IP 或 ProxyJump 加速，并务必校验 SHA-256）
+#    （直连节点可走 200G RoCE IP 或 ProxyJump 传输，完成后建议校验 SHA-256）
 
 # 4) 在四台节点本地并行执行零损折叠（76.34 GiB -> 72.38 GiB，约 25s；如非纯 2 幂 NVFP4 会自动安全报错中止，保留原 L4 文件即可）
 ./engine/build/weights/dsw_fold_mxfp4 --in "$BASE/weights/rank0.dsw" --out "$BASE/weights/rank0.mxfp4.dsw"
@@ -257,7 +249,7 @@ done
 mv -f "$BASE/weights/rank0.mxfp4.dsw" "$BASE/weights/rank0.dsw"
 ```
 
-### 5. 验证双轨 RoCE 环路并启动满血服务
+### 5. 验证双轨 RoCE 环路并启动服务
 ```bash
 export FLEET=/path/to/your-fleet.conf
 
@@ -267,7 +259,7 @@ engine/server/ring.sh engine/comm/run4.sh engine/build/comm/ring_test
 # 2) 生成 API Key（权限必须 600）
 (umask 077; openssl rand -hex 24 > "$BASE/api-key")
 
-# 3) 启动 v2.8 满血推理服务（注意：无交换机直连环不要加 DSGB10_RING_DIRECT / DSGB10_RING_RSBAL）
+# 3) 启动推理服务（启用 v2.8 参数组；无交换机直连环不要加 DSGB10_RING_DIRECT / DSGB10_RING_RSBAL）
 #    如需切到生产 8888 端口，设 DSGB10_PORT=8888 DSGB10_PROD=1
 DSGB10_ADDR="127.0.0.1" \
 DSGB10_PORT=18893 \
