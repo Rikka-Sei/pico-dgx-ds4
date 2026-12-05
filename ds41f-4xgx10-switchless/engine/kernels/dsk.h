@@ -357,6 +357,9 @@ struct MoePCfg {
 };
 void moe_prefill(const uint8_t* xq, const uint8_t* xs, int M, const int* idx, const float* wts, int E,
                  const MoeWeights& w, void* ws, float* y, cudaStream_t st, MoePCfg cfg = MoePCfg{});
+// Shared expert GEMMs (w1/w3 SwiGLU + w2) for rows [row0, row0 + nrows) of an M-row chunk into ws.shout.
+void moe_shared_rows(const uint8_t* xq, const uint8_t* xs, int M, int E, int row0, int nrows,
+                     const MoeWeights& w, void* ws, cudaStream_t st);
 // Whether moe_prefill runs the combine inside the down kernel at M rows (outputs kept in L2).
 bool moe_prefill_fuses(int M);
 // Pointer to the fp32 accumulator slice [M][cols] written by moe_prefill(..., acomb=true, acomb_slot=slot).

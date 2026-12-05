@@ -287,7 +287,8 @@ struct AgArgs {
   int nseg;
 };
 
-__global__ void __launch_bounds__(kThreads) allgather_multi_kernel(DevChannel ch, AgArgs a, uint32_t chunk) {
+__global__ void __launch_bounds__(kThreads) allgather_multi_kernel(DevChannel ch, AgArgs a, uint32_t chunk,
+                                                                   bool skip_self) {
   const uint64_t s0 = next_seq(ch);
   const uint32_t t0 = blockIdx.x * blockDim.x + threadIdx.x, stride = gridDim.x * blockDim.x;
   const size_t total = a.off[a.nseg], nchunks = (total + chunk - 1) / chunk;
@@ -316,6 +317,7 @@ __global__ void __launch_bounds__(kThreads) allgather_multi_kernel(DevChannel ch
     TEST_STALL(j, nchunks);
     const uint32_t units = len(j) / 16;
     for (int k = 0; k < kRanks; k++) {
+      if (skip_self && k == ch.rank) continue;
       const uint8_t* p = src(ch, s, k);
       for (uint32_t i = t0; i < units; i += stride) {
         const size_t x = j * chunk + (size_t)i * 16;
@@ -340,7 +342,8 @@ struct A2aArgs {
 
 constexpr int kA2aThreads = 256;
 
-__global__ void __launch_bounds__(kA2aThreads) alltoall_rows_kernel(DevChannel ch, A2aArgs a, uint32_t piece) {
+__global__ void __launch_bounds__(kA2aThreads) alltoall_rows_kernel(DevChannel ch, A2aArgs a, uint32_t piece,
+                                                                    bool skip_self) {
   const uint64_t s0 = next_seq(ch);
   const uint32_t t0 = blockIdx.x * blockDim.x + threadIdx.x, stride = gridDim.x * blockDim.x;
   const size_t qbytes = a.off[a.nseg], npieces = (qbytes + piece - 1) / piece;
@@ -363,9 +366,11 @@ __global__ void __launch_bounds__(kA2aThreads) alltoall_rows_kernel(DevChannel c
       const size_t qs = (size_t)a.rows * a.ld_in[g];
       uint4 v[kRanks];
 #pragma unroll
-      for (int k = 0; k < kRanks; k++) v[k] = *(const uint4*)(a.in[g] + k * qs + oi);
+      for (int k = 0; k < kRanks; k++)
+        if (!skip_self || k != ch.rank) v[k] = *(const uint4*)(a.in[g] + k * qs + oi);
 #pragma unroll
-      for (int k = 0; k < kRanks; k++) sb[(size_t)k * pl + j] = v[k];
+      for (int k = 0; k < kRanks; k++)
+        if (!skip_self || k != ch.rank) sb[(size_t)k * pl + j] = v[k];
     }
   };
   copy(0, s0);
@@ -385,9 +390,11 @@ __global__ void __launch_bounds__(kA2aThreads) alltoall_rows_kernel(DevChannel c
       const size_t qs = (size_t)a.rows * a.ld_out[g];
       uint4 v[kRanks];
 #pragma unroll
-      for (int k = 0; k < kRanks; k++) v[k] = ld_cv16(src(ch, s, k) + qoff + (size_t)j * 16);
+      for (int k = 0; k < kRanks; k++)
+        if (!skip_self || k != ch.rank) v[k] = ld_cv16(src(ch, s, k) + qoff + (size_t)j * 16);
 #pragma unroll
-      for (int k = 0; k < kRanks; k++) *(uint4*)(a.out[g] + k * qs + oo) = v[k];
+      for (int k = 0; k < kRanks; k++)
+        if (!skip_self || k != ch.rank) *(uint4*)(a.out[g] + k * qs + oo) = v[k];
     }
     if (i + 2 < npieces) {
       if (i > 0) wait_posted(ch, s + 1);  // every block is done with s - 1's send buffer (see above)
@@ -534,21 +541,24 @@ void reduce_scatter_rows_f32(const DevChannel& ch, const float* in, size_t ld_in
   rs_bulk<false>(ch, in, ld_in * 4, out, ld_out * 4, rows, (size_t)cols * 4, st, blocks);
 }
 
-void allgather_multi(const DevChannel& ch, const AgSeg* segs, int nseg, cudaStream_t st, int blocks) {
+void allgather_multi(const DevChannel& ch, const AgSeg* segs, int nseg, cudaStream_t st, int blocks, bool skip_self) {
   if (nseg < 1 || nseg > kMaxAgSegs) die("comm: all-gather of %d segments (1 to %d)", nseg, kMaxAgSegs);
   AgArgs a{};
   a.nseg = nseg;
   for (int g = 0; g < nseg; ++g) {
     if (segs[g].bytes % 16 || !segs[g].bytes) die("comm: all-gather segment of %zu bytes (a multiple of 16)", segs[g].bytes);
     a.in[g] = (const uint8_t*)segs[g].in, a.out[g] = (uint8_t*)segs[g].out, a.bytes[g] = segs[g].bytes;
+    if (skip_self && a.in[g] != a.out[g] + (size_t)ch.rank * a.bytes[g])
+      die("comm: allgather_multi skip_self requires in-place segment %d", g);
     a.off[g + 1] = a.off[g] + segs[g].bytes;
   }
   blocks = blocks < 1 ? 1 : blocks > 48 ? 48 : blocks;
-  allgather_multi_kernel<<<blocks, kThreads, 0, st>>>(ch, a, ch.cap & ~63u);
+  allgather_multi_kernel<<<blocks, kThreads, 0, st>>>(ch, a, ch.cap & ~63u, skip_self);
   CUDA_CHECK(cudaGetLastError());
 }
 
-void alltoall_rows(const DevChannel& ch, const A2aSeg* segs, int nseg, int rows, cudaStream_t st, int blocks) {
+void alltoall_rows(const DevChannel& ch, const A2aSeg* segs, int nseg, int rows, cudaStream_t st, int blocks,
+                   bool skip_self) {
   if (nseg < 1 || nseg > kMaxA2aSegs || rows < 1) die("comm: all-to-all of %d segments of %d rows", nseg, rows);
   A2aArgs a{};
   a.nseg = nseg, a.rows = rows;
@@ -561,7 +571,7 @@ void alltoall_rows(const DevChannel& ch, const A2aSeg* segs, int nseg, int rows,
     a.off[g + 1] = a.off[g] + (size_t)rows * e.rb;
   }
   blocks = blocks < 1 ? 1 : blocks > 48 ? 48 : blocks;
-  alltoall_rows_kernel<<<blocks, kA2aThreads, 0, st>>>(ch, a, (ch.cap / 4) & ~63u);
+  alltoall_rows_kernel<<<blocks, kA2aThreads, 0, st>>>(ch, a, (ch.cap / 4) & ~63u, skip_self);
   CUDA_CHECK(cudaGetLastError());
 }
 

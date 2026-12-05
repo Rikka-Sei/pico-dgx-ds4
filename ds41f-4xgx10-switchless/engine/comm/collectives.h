@@ -63,7 +63,8 @@ struct AgSeg {
   size_t bytes;
 };
 constexpr int kMaxAgSegs = 6;
-void allgather_multi(const DevChannel& ch, const AgSeg* segs, int nseg, cudaStream_t st, int blocks = 16);
+void allgather_multi(const DevChannel& ch, const AgSeg* segs, int nseg, cudaStream_t st, int blocks = 16,
+                     bool skip_self = false);
 
 // All-to-all by rows: quarter k of each segment (rows [k rows, (k + 1) rows) of in, row stride ld_in
 // bytes) goes to rank k, and rank k's quarter for this rank lands at out + (k rows + r) ld_out. Rows are
@@ -79,7 +80,8 @@ struct A2aSeg {
   size_t rb;
 };
 constexpr int kMaxA2aSegs = 4;
-void alltoall_rows(const DevChannel& ch, const A2aSeg* segs, int nseg, int rows, cudaStream_t st, int blocks = 32);
+void alltoall_rows(const DevChannel& ch, const A2aSeg* segs, int nseg, int rows, cudaStream_t st, int blocks = 32,
+                   bool skip_self = false);
 
 #ifdef DSGB10_COMM_TEST_HOOKS
 // Test only (ring_test's copy of this library; compiled out of the engine): for the launches that follow on st,

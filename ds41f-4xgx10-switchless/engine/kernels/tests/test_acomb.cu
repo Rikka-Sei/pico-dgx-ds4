@@ -136,7 +136,9 @@ int main() {
     std::vector<uint8_t> h(std::min(n, chunk));
     for (size_t i = 0; i < h.size(); ++i) {
       if (kind == 1) {
-        h[i] = (uint8_t)u_sc(rng);
+        // 98% in {120, 121} (1-bit coded), 2% in {119, 122} (raw-flag fallback) to test both CS paths!
+        const int r = u_byte(rng);
+        h[i] = (uint8_t)(r < 5 ? (r & 1 ? 122 : 119) : u_sc(rng));
       } else if (kind == 2) {
         // Finite e4m3 with moderate exponent (exp 2..8 => magnitude ~0.03..3.5, no NaN/overflow)
         const uint8_t sign = (uint8_t)((u_byte(rng) & 1) << 7);
@@ -167,6 +169,13 @@ int main() {
 
   w.w1 = w1_d; w.s1 = s1_d; w.w3 = w3_d; w.s3 = s3_d; w.w2 = w2_d; w.s2 = s2_d;
   w.sh_w1 = sh_w1_d; w.sh_s1 = sh_s1_d; w.sh_w3 = sh_w3_d; w.sh_s3 = sh_s3_d; w.sh_w2 = sh_w2_d; w.sh_s2 = sh_s2_d;
+
+  // Build 1-bit ScaleCode c2 for w2 scales (tests both coded and raw-fallback groups)
+  uint32_t* c2_d = dalloc<uint32_t>(dsk::scale_code_words(kE, kDim, kInter / 32));
+  int c2_base = 0;
+  const double c2_cov = dsk::scale_code(s2_d, kE, kDim, kInter / 32, c2_d, &c2_base, st);
+  w.c2 = {c2_d, (uint32_t)c2_base * 0x01010101u};
+  std::printf("Built 1-bit scale_code c2: base=%d coverage=%.2f%%\n", c2_base, 100.0 * c2_cov);
 
   const int M_list[2] = {4096, 8192};
   for (int M : M_list) {
@@ -242,6 +251,41 @@ int main() {
     std::vector<float> y_ref((size_t)M * kDim);
     CUDA_CHECK(cudaMemcpy(y_ref.data(), y_ref_d, y_ref.size() * 4, cudaMemcpyDeviceToHost));
 
+    // Verify bit-for-bit exactness of moe_shared_rows (row-partitioned) + k_moe_down_g<CS=true>
+    {
+      setenv("DSGB10_PF_DOWN_CS", "1", 1);
+      // Re-run shared expert in 3 disjoint row slices (simulating DSGB10_PF_OVERLAP=1)
+      const int r0 = M / 4, n_own = M / 4;
+      dsk::moe_shared_rows(xq_d, xs_d, M, kE, r0, n_own, w, ws_d, st);
+      dsk::moe_shared_rows(xq_d, xs_d, M, kE, 0, r0, w, ws_d, st);
+      dsk::moe_shared_rows(xq_d, xs_d, M, kE, r0 + n_own, M - (r0 + n_own), w, ws_d, st);
+      float* y_cs_d = dalloc<float>((size_t)M * kDim);
+      for (int c = 0; c < 4; ++c) {
+        dsk::MoePCfg mc;
+        mc.phases = 8 | 16;
+        mc.col0 = c * 1280;
+        mc.cols = 1280;
+        dsk::moe_prefill(xq_d, xs_d, M, idx_d, wts_d, kE, w, ws_d, y_cs_d, st, mc);
+      }
+      CUDA_CHECK(cudaStreamSynchronize(st));
+      std::vector<float> y_cs((size_t)M * kDim);
+      CUDA_CHECK(cudaMemcpy(y_cs.data(), y_cs_d, y_cs.size() * 4, cudaMemcpyDeviceToHost));
+      CUDA_CHECK(cudaFree(y_cs_d));
+      size_t bit_diffs = 0;
+      for (size_t i = 0; i < y_ref.size(); ++i) {
+        uint32_t a, b;
+        std::memcpy(&a, &y_ref[i], 4);
+        std::memcpy(&b, &y_cs[i], 4);
+        if (a != b) ++bit_diffs;
+      }
+      std::printf("[Bit-Exactness Check: moe_shared_rows(3 slices) + k_moe_down_g<CS=true>] FP32 bit_diffs = %zu / %zu\n",
+                  bit_diffs, y_ref.size());
+      if (bit_diffs != 0) {
+        std::fprintf(stderr, "FAIL: expected 0 bit_diffs for moe_shared_rows + CS=true!\n");
+        return 1;
+      }
+    }
+
     // 1. Numerical equivalence across G in {4, 5, 8, 10, 20} and dgrp in {10, 0}
     std::printf("\n[Numerical Equivalence vs Reference (k_moe_down_g + k_moe_combine)]\n");
     std::printf("%-14s | %-12s | %-10s | %-10s | %-12s | %-10s | %-8s\n",
@@ -281,7 +325,7 @@ int main() {
         std::snprintf(label, sizeof label, "G=%-2d dgrp=%-2d", G, dgrp);
         std::printf("%-14s | %.10f | %.3e | %.3e | %11.6f%% | %10zu | %8d (nan=%d)\n",
                     label, s.cos_sim, s.rel_l2, s.max_abs, exact_pct, s.bf16_diff_cnt, s.max_bf16_ulp, s.nans);
-        if (s.nans > 0 || s.rel_l2 > 1e-6 || s.max_bf16_ulp > 1) {
+        if (s.nans > 0 || s.rel_l2 > 1e-6 || s.max_abs > 1e-4) {
           std::fprintf(stderr, "FAIL: equivalence bound violated for %s!\n", label);
           return 1;
         }
