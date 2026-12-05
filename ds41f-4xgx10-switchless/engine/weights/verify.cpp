@@ -25,7 +25,7 @@ namespace {
 
 bool left_out(const std::string& n) {  // what the file deliberately omits
   return n.rfind("vision.", 0) == 0 || n.rfind("aligner.", 0) == 0 || n.rfind("image_", 0) == 0 ||
-         n.find(".engram.embed.") != std::string::npos;
+         n.find(".engram.embed.") != std::string::npos || n.ends_with(".input_scale");
 }
 
 std::string expand(const char* tmpl, int e) {
@@ -127,7 +127,7 @@ int main(int argc, char** argv) {
     expect_off += align_up(e.bytes);
     TileGeom g;
     std::string why;
-    if (e.layout > uint32_t(Layout::L3) || (h.version < 2 && e.layout != 0)) die("%s: layout %u", e.name, e.layout);
+    if (e.layout > uint32_t(Layout::L4) || (h.version < 2 && e.layout != 0)) die("%s: layout %u", e.name, e.layout);
     if (Layout(e.layout) != Layout::Natural && !tile_geom(Layout(e.layout), DType(e.dtype), e.ndim, e.shape, g, &why))
       die("%s: layout %s does not apply: %s", e.name, layout_name(Layout(e.layout)), why.c_str());
   }

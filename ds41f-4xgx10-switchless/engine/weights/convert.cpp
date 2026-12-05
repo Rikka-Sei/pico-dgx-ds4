@@ -66,31 +66,35 @@ class GpuTiler {
     for (auto& o : ts) {
       if (o.layout == Layout::Natural) continue;
       TileGeom g = geom_of(o);
-      if (o.layout != Layout::L3) big = std::max(big, o.bytes);
-      else big = std::max(big, g.rows * g.k / 2), small = std::max(small, g.rows * g.k / 32);
+      if (o.layout == Layout::L3) big = std::max(big, g.rows * g.k / 2), small = std::max(small, g.rows * g.k / 32);
+      else if (o.layout == Layout::L4) small = std::max(small, g.rows * g.k / 16);
+      else big = std::max(big, o.bytes);
     }
-    if (!big) return;
+    if (!big && !small) return;
     CUDA_CHECK(cudaSetDevice(0));
     CUDA_CHECK(cudaStreamCreateWithFlags(&st_, cudaStreamNonBlocking));
-    CUDA_CHECK(cudaMalloc(&a_, big));
-    CUDA_CHECK(cudaMalloc(&b_, big));
+    if (big) {
+      CUDA_CHECK(cudaMalloc(&a_, big));
+      CUDA_CHECK(cudaMalloc(&b_, big));
+      CUDA_CHECK(cudaMemset(a_, 0, big));
+    }
     if (small) {
       CUDA_CHECK(cudaMalloc(&sa_, small));
       CUDA_CHECK(cudaMalloc(&sb_, small));
       CUDA_CHECK(cudaMemset(sa_, 0, small));
     }
-    CUDA_CHECK(cudaMemset(a_, 0, big));
     CUDA_CHECK(cudaDeviceSynchronize());
     std::printf("GPU tiling buffers: 2 x %.0f MiB + 2 x %.0f MiB\n", big / 1048576.0, small / 1048576.0);
   }
   void run(const OutTensor& o, uint8_t* host) {
     const TileGeom g = geom_of(o);
     std::lock_guard<std::mutex> l(m_);
-    const bool scales = o.layout == Layout::L3 && o.dtype == DType::F8_E8M0;
+    const bool scales = (o.layout == Layout::L3 && o.dtype == DType::F8_E8M0) || o.layout == Layout::L4;
     uint8_t* in = scales ? sa_ : a_;
     uint8_t* out = scales ? sb_ : b_;
     CUDA_CHECK(cudaMemcpyAsync(in, host, o.bytes, cudaMemcpyHostToDevice, st_));
-    if (o.layout == Layout::L3) dsk::tile_fp4(a_, sa_, b_, sb_, int(g.rows), int(g.k), st_);
+    if (o.layout == Layout::L4) dsk::tile_nvfp4_scales(sa_, sb_, int(g.rows), int(g.k), st_);
+    else if (o.layout == Layout::L3) dsk::tile_fp4(a_, sa_, b_, sb_, int(g.rows), int(g.k), st_);
     else dsk::tile_fp8(a_, b_, int(g.rows), int(g.k), st_);
     CUDA_CHECK(cudaMemcpyAsync(host, out, o.bytes, cudaMemcpyDeviceToHost, st_));
     CUDA_CHECK(cudaStreamSynchronize(st_));

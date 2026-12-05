@@ -19,8 +19,8 @@ constexpr int kMaxNgram = 4;             // n-grams of size 2..4
 constexpr int kOrders = kMaxNgram - 1;
 constexpr int kHeads = 8;
 constexpr int kCols = kOrders * kHeads;  // rows per position per layer: order-major, then head
-constexpr int kRowBytes = 264;           // 256 e4m3 + 8 ue8m0
-constexpr int kWeightBytes = 256;
+constexpr int kRowBytes = 136;           // 128 e2m1x2 (256 fp4) + 8 ue8m0
+constexpr int kWeightBytes = 128;
 constexpr int kWorld = 4;
 
 // ---- hashing --------------------------------------------------------------------------------

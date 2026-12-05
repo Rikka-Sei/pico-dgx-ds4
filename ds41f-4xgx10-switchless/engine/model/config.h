@@ -62,7 +62,7 @@ constexpr float kNormEps = 1e-20f;
 
 // Engram (layers 1 and 14): 24 rows of 256 e4m3 + 8 ue8m0 per position; wkv per rank is 5 segments
 // of 1280 output rows: keys 0..3 and the value, each this rank's quarter of the 5120 columns.
-constexpr int kEngramCols = 24, kEngramRow = 264, kEngramK = kEngramCols * 256;  // 6144
+constexpr int kEngramCols = 24, kEngramRow = 136, kEngramK = kEngramCols * 256;  // 6144
 constexpr int kEngramSeg = kDim / kRanks;                                       // 1280
 constexpr int kEngramN = 5 * kEngramSeg;                                        // 6400
 constexpr int kEngramPartBytes = 8 * 4 + kEngramSeg * 2;  // per row: 4 dots, 4 key sums of squares, value slice

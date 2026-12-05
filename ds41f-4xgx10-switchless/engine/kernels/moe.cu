@@ -1848,9 +1848,31 @@ void launch_down(const Params& p, const MoeCfg& cfg, cudaStream_t st) {
 
 }  // namespace
 
+// natural [N][K/16] ue4m3 NVFP4 scales -> [N/16][K/64][8 g][8 B] (uint2: row g + row g+8)
+__global__ void k_tile_nvfp4_scales(const uint8_t* __restrict__ s, uint8_t* __restrict__ st, int N, int K) {
+  const int KS = K / 16, P = K / 64;
+  const size_t n = (size_t)(N / 16) * P * 8;
+  for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n; i += (size_t)gridDim.x * blockDim.x) {
+    const int g = (int)(i % 8);
+    const size_t p = (i / 8) % P;
+    const size_t n16 = (i / 8) / P;
+    const size_t row0 = n16 * 16 + g;
+    const size_t row1 = row0 + 8;
+    const uint32_t s0 = *reinterpret_cast<const uint32_t*>(s + row0 * KS + 4 * p);
+    const uint32_t s1 = *reinterpret_cast<const uint32_t*>(s + row1 * KS + 4 * p);
+    reinterpret_cast<uint2*>(st)[i] = make_uint2(s0, s1);
+  }
+}
+
 void tile_fp4(const uint8_t* w, const uint8_t* s, uint8_t* wt, uint8_t* st_, int N, int K, cudaStream_t st) {
   if (N % 16 || K % 64) die("tile_fp4: N=%d K=%d", N, K);
   k_tile_fp4<<<1024, 256, 0, st>>>(w, s, wt, st_, N, K);
+  CUDA_CHECK(cudaGetLastError());
+}
+
+void tile_nvfp4_scales(const uint8_t* s, uint8_t* st_, int N, int K, cudaStream_t st) {
+  if (N % 16 || K % 64) die("tile_nvfp4_scales: N=%d K=%d", N, K);
+  k_tile_nvfp4_scales<<<1024, 256, 0, st>>>(s, st_, N, K);
   CUDA_CHECK(cudaGetLastError());
 }
 

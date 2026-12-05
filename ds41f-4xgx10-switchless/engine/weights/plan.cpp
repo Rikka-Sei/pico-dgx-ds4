@@ -20,7 +20,7 @@ struct Entry {
   Layout layout = Layout::Natural;  // byte layout in the file (dsw.h); scales of L1/L2 tensors stay natural
 };
 
-constexpr Layout L1 = Layout::L1, L2 = Layout::L2, L3 = Layout::L3;
+constexpr Layout L1 = Layout::L1, L2 = Layout::L2, L3 = Layout::L3, L4 = Layout::L4;
 
 // The partition and the layouts. Keys are normalised names (every numeric component is N). Every
 // tensor in the checkpoint must match exactly one key, so nothing is dropped or duplicated by
@@ -75,6 +75,16 @@ const Entry kBlock[] = {
     {"ffn.experts.N.w3.scale", Rule::Rows, L3},
     {"ffn.experts.N.w2.weight", Rule::Cols, L3},
     {"ffn.experts.N.w2.scale", Rule::Cols, L3},
+    // NVFP4 routed experts (weight U8 -> L3, weight_scale F8_E4M3 -> L4, weight_scale_2 F32 -> stacked [256])
+    {"ffn.experts.N.w1.weight_scale", Rule::Rows, L4},
+    {"ffn.experts.N.w3.weight_scale", Rule::Rows, L4},
+    {"ffn.experts.N.w2.weight_scale", Rule::Cols, L4},
+    {"ffn.experts.N.w1.weight_scale_2", Rule::Rep},
+    {"ffn.experts.N.w3.weight_scale_2", Rule::Rep},
+    {"ffn.experts.N.w2.weight_scale_2", Rule::Rep},
+    {"ffn.experts.N.w1.input_scale", Rule::Skip},
+    {"ffn.experts.N.w3.input_scale", Rule::Skip},
+    {"ffn.experts.N.w2.input_scale", Rule::Skip},
 };
 
 const Entry kLayerOnly[] = {
@@ -158,9 +168,9 @@ DType dtype_of(const SrcTensor& t) {
   if (t.dtype == "BF16") return DType::BF16;
   if (t.dtype == "F8_E4M3") return DType::F8_E4M3;
   if (t.dtype == "F8_E8M0") return DType::F8_E8M0;
-  if (t.dtype == "I8") {
+  if (t.dtype == "I8" || t.dtype == "U8") {
     if (t.name.find(".experts.") == std::string::npos || t.name.find("shared_experts") != std::string::npos)
-      die("%s is I8 but is not a routed expert weight", t.name.c_str());
+      die("%s is %s but is not a routed expert weight", t.name.c_str(), t.dtype.c_str());
     return DType::E2M1X2;
   }
   die("%s: dtype %s not expected in the text model", t.name.c_str(), t.dtype.c_str());
@@ -220,7 +230,7 @@ Cut cut(const SrcTensor& t, Rule rule, int r, int w, uint64_t base) {
       c.shape[1] = nc;
       c.kind = SliceKind::Cols;
       std::snprintf(buf, sizeof buf, "cols [%llu*r, +%llu) of %llu%s", (unsigned long long)nc, (unsigned long long)nc,
-                    (unsigned long long)t.shape[1], t.dtype == "I8" ? " (packed bytes)" : "");
+                    (unsigned long long)t.shape[1], (t.dtype == "I8" || t.dtype == "U8") ? " (packed bytes)" : "");
       c.desc = buf;
       break;
     }
@@ -247,6 +257,7 @@ Cut cut(const SrcTensor& t, Rule rule, int r, int w, uint64_t base) {
 void block_of(const SrcTensor& wt, uint64_t& br, uint64_t& bc, uint64_t& elems_per_byte) {
   if (wt.dtype == "F8_E4M3") br = 32, bc = 32, elems_per_byte = 1;
   else if (wt.dtype == "I8") br = 1, bc = 32, elems_per_byte = 2;
+  else if (wt.dtype == "U8") br = 1, bc = 16, elems_per_byte = 2;
   else die("%s has a scale but dtype %s", wt.name.c_str(), wt.dtype.c_str());
 }
 
@@ -256,7 +267,9 @@ void check_scale_pair(const OutTensor& w, const OutTensor& s) {
   for (size_t i = 0; i < w.pieces.size(); i++) {
     const Piece &pw = w.pieces[i], &ps = s.pieces[i];
     const SrcTensor &wt = *pw.src, &st = *ps.src;
-    if (st.dtype != "F8_E8M0") die("%s: scale dtype %s", st.name.c_str(), st.dtype.c_str());
+    const bool expect_nvfp4 = (wt.dtype == "U8");
+    if (expect_nvfp4 ? (st.dtype != "F8_E4M3") : (st.dtype != "F8_E8M0"))
+      die("%s: scale dtype %s", st.name.c_str(), st.dtype.c_str());
     uint64_t br, bc, epb;
     block_of(wt, br, bc, epb);
     uint64_t R = wt.shape[0], C = (wt.shape.size() == 2 ? wt.shape[1] : 1) * epb;
@@ -402,8 +415,11 @@ Plan make_plan(const Checkpoint& ck, int rank, int world) {
   std::unordered_map<std::string, const OutTensor*> by_name;
   for (auto& o : plan.tensors) by_name[o.name] = &o;
   for (auto& o : plan.tensors) {
-    if (o.name.size() < 6 || o.name.compare(o.name.size() - 6, 6, ".scale") != 0) continue;
-    auto it = by_name.find(o.name.substr(0, o.name.size() - 6) + ".weight");
+    size_t suf = 0;
+    if (o.name.size() >= 6 && o.name.compare(o.name.size() - 6, 6, ".scale") == 0) suf = 6;
+    else if (o.name.size() >= 13 && o.name.compare(o.name.size() - 13, 13, ".weight_scale") == 0) suf = 13;
+    if (!suf) continue;
+    auto it = by_name.find(o.name.substr(0, o.name.size() - suf) + ".weight");
     if (it == by_name.end()) die("%s has no weight", o.name.c_str());
     check_scale_pair(*it->second, o);
   }

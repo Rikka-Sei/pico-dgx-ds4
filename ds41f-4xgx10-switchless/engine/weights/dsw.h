@@ -78,6 +78,8 @@ enum class Layout : uint32_t {
   //   values  E2M1X2 [N][K/2]: the 4 bytes [n][32p + 16l + 4t, +4) go to ((n16*P + p)*32 + 4g + t)*16 + 4j;
   //   scales F8_E8M0 [N][K/32]: byte [n][2p + l] goes to ((n16*P + p)*8 + g)*4 + j.
   L3 = 3,
+  // NVFP4 ue4m3 scales (tile_nvfp4_scales): [N][K/16] -> [N/16][K/64][8 g][8 B] (uint2: row g, row g+8).
+  L4 = 4,
 };
 
 inline const char* layout_name(Layout l) {
@@ -86,6 +88,7 @@ inline const char* layout_name(Layout l) {
     case Layout::L1: return "L1";
     case Layout::L2: return "L2";
     case Layout::L3: return "L3";
+    case Layout::L4: return "L4";
   }
   return "?";
 }

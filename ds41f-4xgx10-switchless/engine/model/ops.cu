@@ -102,16 +102,37 @@ __global__ void k_mul_bf16(const bf16* a, const bf16* b, float* out, int n) {
     out[i] = __fmul_rn(bf(a[i]), bf(b[i]));
 }
 
-// One block per row: 24 records of 264 bytes (8-byte aligned) -> 256 values + 8 scales each.
+// Bit-exact E2M1 nibble -> FP8 E4M3FN byte LUT (even element in low nibble, odd in high nibble).
+__constant__ uint8_t kE2M1ToE4M3[16] = {
+    0x00, 0x30, 0x38, 0x3c, 0x40, 0x44, 0x48, 0x4c,
+    0x80, 0xb0, 0xb8, 0xbc, 0xc0, 0xc4, 0xc8, 0xcc,
+};
+
+__device__ __forceinline__ uint32_t unpack_e2m1x4_to_e4m3x4(uint32_t packed2) {
+  const uint32_t b0 = packed2 & 0xffu;
+  const uint32_t b1 = (packed2 >> 8) & 0xffu;
+  return (uint32_t)kE2M1ToE4M3[b0 & 0xfu] |
+         ((uint32_t)kE2M1ToE4M3[b0 >> 4] << 8) |
+         ((uint32_t)kE2M1ToE4M3[b1 & 0xfu] << 16) |
+         ((uint32_t)kE2M1ToE4M3[b1 >> 4] << 24);
+}
+
+// One block per row: 24 records of 136 bytes (8-byte aligned: 128B e2m1x2 + 8B ue8m0) -> 256 e4m3 + 8 ue8m0.
 __global__ void k_engram_pack(const uint8_t* rows, const uint32_t* off, uint8_t* xq, uint8_t* xs) {
   const int p = blockIdx.x;
-  for (int i = threadIdx.x; i < kEngramCols * 33; i += blockDim.x) {
-    const int c = i / 33, w = i % 33;
+  for (int i = threadIdx.x; i < kEngramCols * 17; i += blockDim.x) {
+    const int c = i / 17, w = i % 17;
     const uint2 v = reinterpret_cast<const uint2*>(rows + off[p * kEngramCols + c])[w];
-    if (w < 32)
-      reinterpret_cast<uint2*>(xq + (size_t)p * kEngramK + c * 256)[w] = v;
-    else
+    if (w < 16) {
+      const uint4 out = make_uint4(
+          unpack_e2m1x4_to_e4m3x4(v.x),
+          unpack_e2m1x4_to_e4m3x4(v.x >> 16),
+          unpack_e2m1x4_to_e4m3x4(v.y),
+          unpack_e2m1x4_to_e4m3x4(v.y >> 16));
+      reinterpret_cast<uint4*>(xq + (size_t)p * kEngramK + c * 256)[w] = out;
+    } else {
       reinterpret_cast<uint2*>(xs + (size_t)p * (kEngramK / 32) + c * 8)[0] = v;
+    }
   }
 }
 

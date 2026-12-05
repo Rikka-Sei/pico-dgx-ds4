@@ -45,6 +45,11 @@ inline bool tile_geom(Layout l, DType dt, uint32_t ndim, const uint64_t* shape, 
       else return fail("L3 is for packed e2m1 values and their ue8m0 scales");
       if (g.mat_rows % 16 || g.k % 64) return fail("L3 needs N % 16 == 0 and K % 64 == 0");
       return true;
+    case Layout::L4:
+      if (dt != DType::F8_E4M3) return fail("L4 is for NVFP4 ue4m3 scales");
+      g = {lead, 16 * last, shape[ndim - 2]};
+      if (g.mat_rows % 16 || g.k % 64) return fail("L4 needs N % 16 == 0 and K % 64 == 0");
+      return true;
     case Layout::Natural: return fail("natural is not tiled");
   }
   return fail("unknown layout");
@@ -100,11 +105,34 @@ inline void l3_matrix(const uint8_t* src, uint8_t* dst, uint64_t N, uint64_t K, 
         }
 }
 
+// L4 NVFP4 scales of one matrix: natural [N][K/16] ue4m3 <-> [N/16][K/64][8 g][8 B] (uint2: row g, row g+8).
+inline uint64_t l4_scale_offset(uint64_t n, uint64_t p, uint64_t q, uint64_t P) {
+  const uint64_t n16 = n / 16, h = (n % 16) / 8, g = n % 8;
+  return ((n16 * P + p) * 8 + g) * 8 + 4 * h + q;
+}
+
+inline void l4_matrix(const uint8_t* src, uint8_t* dst, uint64_t N, uint64_t K, bool untile) {
+  const uint64_t P = K / 64, rb = K / 16;
+  for (uint64_t n = 0; n < N; n++)
+    for (uint64_t p = 0; p < P; p++)
+      for (uint64_t q = 0; q < 4; q++) {
+        const uint64_t nat = n * rb + 4 * p + q, til = l4_scale_offset(n, p, q, P);
+        if (untile) dst[nat] = src[til];
+        else dst[til] = src[nat];
+      }
+}
+
 // Natural <-> tiled for a whole tensor of geometry g (a stack is tiled matrix by matrix).
 inline void retile(Layout l, DType dt, const TileGeom& g, const uint8_t* src, uint8_t* dst, bool untile) {
   if (l == Layout::L1 || l == Layout::L2) {
     if (untile) l1_untile(src, dst, g.rows, g.k);
     else l1_tile(src, dst, g.rows, g.k);
+    return;
+  }
+  if (l == Layout::L4) {
+    const uint64_t per = g.mat_rows * (g.k / 16);
+    for (uint64_t e = 0; e < g.rows / g.mat_rows; e++)
+      l4_matrix(src + e * per, dst + e * per, g.mat_rows, g.k, untile);
     return;
   }
   const bool scales = dt == DType::F8_E8M0;

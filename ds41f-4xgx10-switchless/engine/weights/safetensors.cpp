@@ -192,7 +192,34 @@ Checkpoint Checkpoint::open(const std::string& dir) {
   std::sort(ck.shards.begin(), ck.shards.end());
   if (ck.shards.empty()) die("no .safetensors files in %s", dir.c_str());
 
-  for (int si = 0; si < (int)ck.shards.size(); si++) {
+  // If model.safetensors.index.json exists, separate indexed base shards from extra overlay patch shards
+  // (e.g. ABLIT wo_b_l10_35_1017.safetensors) so overlays override matching tensors cleanly.
+  std::string idx_path = dir + "/model.safetensors.index.json";
+  bool has_idx = (::access(idx_path.c_str(), R_OK) == 0);
+  Json idx;
+  const Json* wm = nullptr;
+  std::vector<int> base_shards, overlay_shards;
+  if (has_idx) {
+    idx = Json::parse(read_text(idx_path));
+    wm = idx.get("weight_map");
+    if (!wm) die("%s has no weight_map", idx_path.c_str());
+    for (int si = 0; si < (int)ck.shards.size(); si++) {
+      const std::string& p = ck.shards[si];
+      size_t slash = p.find_last_of('/');
+      std::string bn = slash == std::string::npos ? p : p.substr(slash + 1);
+      bool indexed = false;
+      for (auto& [k, f] : wm->obj) {
+        if (f.s == bn) { indexed = true; break; }
+      }
+      if (indexed) base_shards.push_back(si);
+      else overlay_shards.push_back(si);
+    }
+  } else {
+    for (int si = 0; si < (int)ck.shards.size(); si++) base_shards.push_back(si);
+  }
+
+  ck.shard_bytes.assign(ck.shards.size(), 0);
+  auto load_shard = [&](int si, bool overlay) {
     int fd = open_or_die(ck.shards[si], O_RDONLY);
     uint64_t fsz = file_size_of(fd);
     uint64_t hlen = 0;
@@ -201,10 +228,11 @@ Checkpoint Checkpoint::open(const std::string& dir) {
     std::string htxt(hlen, '\0');
     pread_all(fd, htxt.data(), hlen, 8);
     ::close(fd);
-    ck.shard_bytes.push_back(fsz);
+    ck.shard_bytes[si] = fsz;
     Json h = Json::parse(htxt);
     if (h.t != Json::T::Obj) die("%s: header is not an object", ck.shards[si].c_str());
     uint64_t base = 8 + hlen;
+    size_t overridden = 0;
     for (auto& [name, v] : h.obj) {
       if (name == "__metadata__") continue;
       const Json* dt = v.get("dtype");
@@ -224,16 +252,24 @@ Checkpoint Checkpoint::open(const std::string& dir) {
       t.bytes = (uint64_t)(off->arr[1].i - off->arr[0].i);
       if (t.bytes != n * st_dtype_bytes(t.dtype)) die("%s: size mismatch for %s", ck.shards[si].c_str(), name.c_str());
       if (t.offset + t.bytes > fsz) die("%s: %s runs past the end of the file", ck.shards[si].c_str(), name.c_str());
-      if (!ck.tensors.emplace(name, std::move(t)).second) die("tensor %s appears twice", name.c_str());
+      if (overlay) {
+        auto it = ck.tensors.find(name);
+        if (it == ck.tensors.end()) die("overlay %s: tensor %s not in base checkpoint", ck.shards[si].c_str(), name.c_str());
+        if (it->second.dtype != t.dtype || it->second.shape != t.shape)
+          die("overlay %s: tensor %s dtype/shape mismatch", ck.shards[si].c_str(), name.c_str());
+        it->second = std::move(t);
+        overridden++;
+      } else {
+        if (!ck.tensors.emplace(name, std::move(t)).second) die("tensor %s appears twice", name.c_str());
+      }
     }
-  }
+    if (overlay)
+      std::fprintf(stderr, "checkpoint overlay: %s (%zu tensors overridden)\n", ck.shards[si].c_str(), overridden);
+  };
 
-  // the index, when present, must name exactly the tensors found and put each in its shard
-  std::string idx_path = dir + "/model.safetensors.index.json";
-  if (::access(idx_path.c_str(), R_OK) == 0) {
-    Json idx = Json::parse(read_text(idx_path));
-    const Json* wm = idx.get("weight_map");
-    if (!wm) die("%s has no weight_map", idx_path.c_str());
+  for (int si : base_shards) load_shard(si, false);
+
+  if (has_idx) {
     if (wm->obj.size() != ck.tensors.size())
       die("index names %zu tensors, shards hold %zu", wm->obj.size(), ck.tensors.size());
     for (auto& [name, file] : wm->obj) {
@@ -244,6 +280,8 @@ Checkpoint Checkpoint::open(const std::string& dir) {
         die("index puts %s in %s, found in %s", name.c_str(), file.s.c_str(), path.c_str());
     }
   }
+
+  for (int si : overlay_shards) load_shard(si, true);
   return ck;
 }
 

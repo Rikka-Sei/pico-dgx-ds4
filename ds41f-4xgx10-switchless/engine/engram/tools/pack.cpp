@@ -94,10 +94,10 @@ std::map<uint64_t, Table> tables(const dsw::Checkpoint& ck) {
   for (auto& [layer, tb] : out) {
     const dsw::SrcTensor *w = tb.weight, *s = tb.scale;
     if (!w || !s) die("engram_pack: layer %llu's Engram table lacks its weight or its scale", (unsigned long long)layer);
-    if (w->dtype != "F8_E4M3" || w->shape.size() != 2 || w->shape[1] != uint64_t(kWeightBytes) ||
+    if ((w->dtype != "U8" && w->dtype != "I8") || w->shape.size() != 2 || w->shape[1] != uint64_t(kWeightBytes) ||
         s->dtype != "F8_E8M0" || s->shape.size() != 2 || s->shape[1] != kScaleBytes || s->shape[0] != w->shape[0] ||
         w->bytes != w->shape[0] * kWeightBytes || s->bytes != s->shape[0] * kScaleBytes)
-      die("engram_pack: layer %llu: %s and %s are not [rows, %d] F8_E4M3 and [rows, %llu] F8_E8M0",
+      die("engram_pack: layer %llu: %s and %s are not [rows, %d] U8/I8 and [rows, %llu] F8_E8M0",
           (unsigned long long)layer, w->name.c_str(), s->name.c_str(), kWeightBytes, (unsigned long long)kScaleBytes);
     tb.rows = w->shape[0];
   }

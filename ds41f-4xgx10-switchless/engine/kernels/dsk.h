@@ -205,6 +205,7 @@ void router_topk_oea(const float* logits, const float* bias, int M, int E, int* 
 // [N][K/32] -> wt [N/16][K/64][32 lanes][16 B], st [N/16][K/64][8][4 B]. Lane (g, t) of a 16-row
 // tile holds, per 64 k-values, the 8 values k = 8t..8t+7 of blocks 2p and 2p+1 for rows g and g+8.
 void tile_fp4(const uint8_t* w, const uint8_t* s, uint8_t* wt, uint8_t* st, int N, int K, cudaStream_t stream);
+void tile_nvfp4_scales(const uint8_t* s, uint8_t* st, int N, int K, cudaStream_t stream);
 
 // The 1-bit code of a tiled (L3) expert scale tensor, made at load time by scale_code: nearly every
 // block scale of a layer's experts is one of two neighbours {b, b + 1}, so per 32-scale group (a tile's
