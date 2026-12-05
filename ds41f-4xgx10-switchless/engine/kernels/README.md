@@ -231,6 +231,7 @@ Prefill uses the same weight layouts as decode (L1, L2, L3) and needs nothing el
 | `gemm_woa_p` | wo_a, block-diagonal: FP8 widened exactly to bf16 in registers, bf16 MMA, bf16 out and/or act_quant |
 | `moe_prefill` | routed experts (top-6) plus the shared expert: bucketing, grouped up/down GEMMs over 64-row tiles, combine |
 | `moe_combine_rs` | for chunks `moe_prefill_fuses` says no to: a column group's combine inside its reduce-scatter by rows over the ring |
+| `moe_acomb_rs` | optional (`DSGB10_PF_ACOMB=G`): reduce-scatter of a contiguous fp32 atomic-accumulated slice (`moe_acomb_buf`, aliased into `dout`) with `discard.global.L2`, avoiding the `dout` DRAM round-trip |
 | `sum4_bf16_p` | four bf16 partials added in rank order in fp32, rounded once (wo_b's, after the model's all-to-all) |
 
 **Design.**
