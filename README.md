@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/model-DeepSeek%20V4.1%20Flash%201017%20NVFP4-ffffff?style=flat-square&labelColor=000000">
   <img src="https://img.shields.io/badge/hardware-4x%20DGX%20Spark%20(GB10%20sm__121a)-bbbbbb?style=flat-square&labelColor=000000">
   <img src="https://img.shields.io/badge/fabric-Switchless%20200G%20Dual--Rail%20RoCE-eeeeee?style=flat-square&labelColor=222222">
-  <img src="https://img.shields.io/badge/context-1M%20%7C%2016%20Slots-bbbbbb?style=flat-square&labelColor=000000">
+  <img src="https://img.shields.io/badge/context-1M%20%7C%2064%20Slots-bbbbbb?style=flat-square&labelColor=000000">
   <img src="https://img.shields.io/badge/license-MIT-bbbbbb?style=flat-square&labelColor=000000">
 </p>
 
@@ -22,20 +22,24 @@
 
 以下全部在 4× NVIDIA DGX Spark 无交换机双轨 200G RoCE 直连环上，使用 [`tools/bench/bench.py`](tools/bench/bench.py)（512 输出 token、贪婪解码 `temperature=0`、关闭前缀缓存（prefix cache））测得：
 
-| 评测项 | TensorFold | NVFP4 初版（4 槽） | 原仓基线（交换机） | **本分支（折叠 + v2.8）** |
-|---|---:|---:|---:|---:|
-| **单用户 Chat（`c1`）** | — | 84.5 tok/s | 84.0 tok/s | **86.6 tok/s** |
-| **单用户 Code（`c1`）** | — | 112.0 tok/s | 147.0 tok/s | **153.0 tok/s** |
-| **4 路并发（`distinct 4`）** | — | 141.1 tok/s | — | **237.1 tok/s** |
-| **8 路并发（`distinct 8`）** | — | — | 345 tok/s | **335.5 tok/s** |
-| **16 路并发（`distinct 16`）** | — | — | 413 tok/s | **404.3 tok/s** |
-| **16 路并发（`copies 16`）** | — | — | 441 tok/s | **460.9 tok/s** |
-| **冷 Prefill（预填充，56K–80K）** | 4,365 tok/s | 10,313–10,528 tok/s | 10,800 tok/s | **11,227–11,303 tok/s** |
-| **10 KB BF16 All-Reduce（全归约）** | — | 11.95 µs | 9.9 / 12.3 µs | **11.95 µs** |
-| **6-row DSpark 验证步** | — | 34.8–35.9 ms | 34.8 ms | **32.85–33.70 ms** |
-| **单节点权重 / 上下文 / 槽位** | ~90 GiB | 76.34 GiB / 256K / 4 | 72.38 GiB / 1M / 16 | **72.38 GiB / 1M / 16** |
+| 评测项 | TensorFold | NVFP4 初版（4 槽） | 原仓基线（交换机，含 `OEA`） | **本分支无损（`OEA=0`）** | 本分支可选有损（`OEA=4,12,9`） |
+|---|---:|---:|---:|---:|---:|
+| **单用户 Chat（`c1`）** | — | 84.5 tok/s | 84.0 tok/s | **86.6 tok/s** | 86.6 tok/s |
+| **单用户 Code（`c1`）** | — | 112.0 tok/s | 147.0 tok/s | **153.0 tok/s** | 153.0 tok/s |
+| **4 路并发（`distinct 4`）** | — | 141.1 tok/s | — | **213.5 tok/s** | 237.1 tok/s |
+| **16 路并发（`distinct 16`）** | — | — | 413 tok/s | **366.8 tok/s** | 415.5 tok/s |
+| **32 路并发（`distinct 32`）** | — | — | — | **431.5 tok/s** | 496.0 tok/s |
+| **48 路并发（`distinct 48`）** | — | — | — | **464.9 tok/s** | **537.5 tok/s** |
+| **64 路并发（`distinct 64`）** | — | — | — | **471.1 tok/s** | 530.8 tok/s |
+| **16 路并发（`copies 16`）** | — | — | 441 tok/s | **434.7 tok/s** | 460.9 tok/s |
+| **32 路并发（`copies 32`）** | — | — | — | **554.9 tok/s** | 604.5 tok/s |
+| **48–64 路并发（`copies 48 / 64`）** | — | — | — | **565.2 / 564.4 tok/s** | **— / 637.5 tok/s** |
+| **冷 Prefill（预填充，56K–80K）** | 4,365 tok/s | 10,313–10,528 tok/s | 10,800 tok/s | **11,227–11,303 tok/s** | 11,227–11,303 tok/s |
+| **10 KB BF16 All-Reduce（全归约）** | — | 11.95 µs | 9.9 / 12.3 µs | **11.95 µs** | 11.95 µs |
+| **6-row DSpark 验证步** | — | 34.8–35.9 ms | 34.8 ms | **32.85–33.70 ms** | 32.85–33.70 ms |
+| **单节点权重 / 上下文 / 最大槽位** | ~90 GiB | 76.34 GiB / 256K / 4 | 72.38 GiB / 1M / 16 | **72.38 GiB / 1M / 64** | 72.38 GiB / 1M / 64 |
 
-> 表注：原仓基线列中 10 KB All-Reduce 分别为交换机直连（9.9 µs）与直连环（12.3 µs）；本分支 80 次 All-Reduce 累计 0.96 ms/步，4 路并发较未折叠初版提升 68%，冷 Prefill 开启无损 `DSGB10_PF_ACOMB=10` 与 `DSGB10_PF_OVERLAP=7` 后 56K–80K 达 11,227–11,303 tok/s（仅开启逐比特确定性的 `OVERLAP=7` 为 11,075–11,153 tok/s，关闭全部新增开关时为 10,797–10,861 tok/s，达同集群 TensorFold 的 2.59×），服务冷启动耗时 12 s。
+> 表注：原仓 v2.8 默认启用了有损重路由 `DSGB10_OEA=4,12,9`；本表严格剥离无损自然路由（`OEA=0`）与显式有损 `OEA=4,12,9`。在 `OEA=0` 无损条件下，16 槽 `Wide64` 基线为 `distinct 16 = 348.9` / `copies 16 = 412.3 tok/s`，启用本分支 `Wide128` 与 32–64 槽位扩容后纯无损并发升至 `471.1 / 565.2 tok/s`（`+35.0% / +37.1%`）；冷 Prefill 开启无损 `DSGB10_PF_ACOMB=10` 与 `DSGB10_PF_OVERLAP=7` 后达 11,227–11,303 tok/s（同集群 TensorFold 的 2.59×），服务冷启动耗时 12–13 s。
 
 ---
 
@@ -47,11 +51,11 @@ NVIDIA DGX Spark（GB10）的硬件配置为 128 GB 统一内存（LPDDR5X 实�
 
 ```mermaid
 flowchart TD
-    A["OpenAI API -> dsfront (Rust) -> Rank 0 调度器 (16 槽位 / 1M / CED)"]
+    A["OpenAI API -> dsfront (Rust) -> Rank 0 调度器 (64 槽位 / 1M / CED)"]
     B["4x DGX Spark 双轨 200G RoCE 环 (ibverbs CPU Proxy, 11.95 us AR)"]
     C["权重 .dsw (L1-L4 + 1-bit scale_code + L2 预取)"]
     D["NVMe MXFP4 Engram (io_uring, 136 B/row)"]
-    E["GB10 sm_121a 核函数: 内联 PTX GEMV/MoE + Wide64 GEMM"]
+    E["GB10 sm_121a 核函数: 内联 PTX GEMV/MoE + Wide128 GEMM"]
     F["DSpark 推测解码 (3 层) + CF-MLP 门控 + 认证式 LM Head"]
     A --> B
     B --> E
@@ -63,7 +67,7 @@ flowchart TD
 1. **基于 `ibverbs` 与 CPU Proxy（代理线程）的环形集合通信**：单步 Decode（解码）包含 80 次 10 KB 级 All-Reduce。引擎绕过 NCCL，使用 RC QP（可靠连接队列对）与常驻 CPU Proxy 进行邻接转发，本集群实测 10 KB BF16 All-Reduce 延迟为 11.95 µs（80 次累计约 0.96 ms/步），100 万次随机校验错误字数为 0。
 2. **面向 235 GB/s 带宽上限的权重排布与压缩**：权重离线转为与核函数访存模式对齐的分块内存布局（tiled layout，按张量类型记为 `L1/L2/L3/L4`），对 MoE（混合专家模型）缩放因子采用 1-bit `scale_code`（缩放因子编码）无损压缩，对 LM Head（语言模型输出头）指数位做压缩编码，并利用辅助流在通信间隙执行 L2 预取。
 3. **CED（因果编码-解码）预填充路径**：前 20 层编码器处理完整输入，后 20 层解码器仅对末尾 128 个 token 回放 SWA（滑动窗口注意力）窗口，结合序列并行（sequence parallelism）与本分支新增的两项可选无损优化（`DSGB10_PF_ACOMB=10` 片上原子累加 + `DSGB10_PF_OVERLAP=7` 双流通信-计算重叠），本集群 56K–80K token 冷 Prefill 实测吞吐达 11,227–11,303 tok/s（较原基线累计提速 4.0%–4.9%）。
-4. **DSpark 推测解码（speculative decoding）与 Wide64（宽步执行）**：单流场景依赖模型自带的 3 层 DSpark 草稿头单步验证多个 token；多流场景下，当单步合并行数达到 17–64 行时，切换至 Tensor Core GEMM（通用矩阵乘法，`moe_prefill`），以提高被加载专家的批内复用率。
+4. **DSpark 推测解码（speculative decoding）与 Wide128（宽步执行）**：单流场景依赖模型自带的 3 层 DSpark 草稿头单步验证多个 token；多流场景下，支持最多 64 个并发会话槽位（`4×1M + 60×128K`）与单趟 64 会话草稿生成，当单步合并行数达到 17–128 行时切换至 Tensor Core GEMM（通用矩阵乘法，`moe_prefill`），在严格保持自然 Top-6 路由（`OEA=0`）条件下分摊稠密权重与专家并集带宽。
 
 ---
 
@@ -76,6 +80,7 @@ flowchart TD
 | [报告 01](reports/01-nvfp4-mxfp4-folding.md) | NVFP4 权重 Scale 分布分析与无损折叠为原生 MXFP4 | 权重格式 / 带宽 | 全量 46,080 张量（169.87 亿块）0 例外折叠，每节点省 3.96 GiB 并激活 97.97% 1-bit `scale_code` |
 | [报告 02](reports/02-prefill-fused-acomb.md) | Prefill FFN `moe_down` 片上原子累加与 `combine-RS` 融合（`DSGB10_PF_ACOMB`） | 无损系统架构 | 单机 `M=8192` 降耗 31.6%（`rel_L2=3.04e-10`），4 节点端到端 12K 贪心 100% 一致、80K 冷预填充达 10,989 tok/s |
 | [报告 03](reports/03-prefill-comm-overlap.md) | 基于 `nsys` 剖面的 Prefill 双流通信-计算重叠与 `scale_code` 扩展（`DSGB10_PF_OVERLAP`） | 无损系统架构 | 消除 `allgather/alltoall` 25% 自拷贝并三段重叠计算，单机 4,194 万元素 0 比特差异，80K 冷预填充达 11,303 tok/s |
+| [报告 04](reports/04-wide128-slots64-decode.md) | 多用户并发解码无损扩容与 `Wide128` 宽步执行架构（`--slots <= 64` / `DSGB10_WIDE=128`） | 无损系统架构 | 扩容至 64 槽位与 128 行宽步并剥离有损 `OEA`，超 2,050 万项断言 0 失败，纯无损并发达 471.1 / 565.2 tok/s（开有损 `OEA` 达 537.5 / 637.5 tok/s） |
 
 ### 3.1 权重 Scale 分布分析与 NVFP4 → MXFP4 折叠
 
@@ -195,6 +200,16 @@ flowchart TD
 
 ---
 
+### 3.7 多用户并发解码无损扩容与 `Wide128` 宽步架构（`--slots <= 64` / `DSGB10_WIDE=128`）
+
+原引擎将并发会话数固定为 `kMaxSlots = 16`、宽步上限固定为 `kMaxRows = 64`，在 16 槽位下每节点仍闲置约 `14.5–15.6 GiB` 统一内存；同时原 v2.8 参数默认混入了有损重路由 `DSGB10_OEA=4,12,9`。本分支通过 `--slots`（最高 `64`）与 `DSGB10_WIDE=128` 显式开关完成无损扩容（保持 `--slots 16` 与 `DSGB10_WIDE <= 64` 时内存与调度路径不变）：
+
+- **64 位控制字与单趟宽草稿器**：将采样广播报文头中的 32 位 `ctl` 升级为 `uint64_t ctl` + 独立 `uint32_t pause`（复用已有 16 字节 `uint4` 报文头，0 额外 RDMA 字节，消除 `slot >= 31` 移位冲突）；将单趟草稿器 `Draft::draft_batch_wide` 按运行期 `sp.bents` 动态扩容至支持 64 会话（最多 448 草稿行），超 `4 MiB` 载荷自动切换流水线 `allreduce_bulk_f32_bf16`。
+- **L1 友好的 128 行编码 LM Head 与行组核函数**：对 `M > 64` 行的编码 LM Head（`gemv_bf16_norm_rows`）及 `WIDE_EXACT` 行组核函数采用 `<= 64` 行 `MT = 2` 分块执行，避免 `1.25 MiB` 激活工作集溢出单 SM L1 缓存，单卡 `M = 128` 耗时由单趟 `7.375 ms` 降至 **`2.877 ms`（`0` 比特差异）**。
+- **无损批不变性与四节点实测**：[`test_wide128.cu`](ds41f-4xgx10-switchless/engine/kernels/tests/test_wide128.cu)、`spec_batch_test` 与 `coll_tests` 累计超 `2,050` 万项检查全部 `0` 失败；四节点在无损 `OEA=0` 下将 `distinct` 峰值由 16 槽位 `348.9 tok/s` 提升至 **`471.1 tok/s`（`+35.0%`）**，`copies` 峰值由 `412.3 tok/s` 提升至 **`565.2 tok/s`（`+37.1%`）**；若显式开启有损 `DSGB10_OEA=4,12,9`，则进一步达 **`537.5 / 637.5 tok/s`**。详见 [实验报告 04](reports/04-wide128-slots64-decode.md)。
+
+---
+
 ## 四、构建、部署与复现（4× DGX Spark 无交换机环）
 
 ### 1. 环境前置检查
@@ -210,10 +225,11 @@ cd ds41f-4xgx10-switchless
 cmake -S engine -B engine/build
 cmake --build engine/build -j4
 
-# 可选：运行 NVFP4 MoE（cos=1.000000）与 Prefill ACOMB 无损等价性单元测试
-cmake --build engine/build --target test_nvfp4_moe test_acomb -j4
+# 可选：运行 NVFP4 MoE、Prefill ACOMB 与 Wide128 无损等价性单元测试
+cmake --build engine/build --target test_nvfp4_moe test_acomb test_wide128 -j4
 ./engine/build/kernels/test_nvfp4_moe
 ./engine/build/kernels/test_acomb
+./engine/build/kernels/test_wide128
 
 # 编译 Rust OpenAI 兼容前端 dsfront
 (cd frontend && cargo build --release -j4)
@@ -289,14 +305,14 @@ engine/server/ring.sh engine/comm/run4.sh engine/build/comm/ring_test
 # 2) 生成 API Key（权限必须 600）
 (umask 077; openssl rand -hex 24 > "$BASE/api-key")
 
-# 3) 启动推理服务（启用 v2.8 参数组；无交换机直连环不要加 DSGB10_RING_DIRECT / DSGB10_RING_RSBAL）
-#    如需切到生产 8888 端口，设 DSGB10_PORT=8888 DSGB10_PROD=1
+# 3) 启动推理服务（以下为严格无损推荐配置：48 槽位 + Wide128，保留满额 12 GiB 会话缓存；无交换机直连环不要加 DSGB10_RING_DIRECT / DSGB10_RING_RSBAL）
+#    如需最高 64 并发槽位，改设 --slots 64；如需开启有损专家重路由换取更高吞吐，显式追加 --setenv DSGB10_OEA=4,12,9
 DSGB10_ADDR="127.0.0.1" \
 DSGB10_PORT=18893 \
 DSGB10_KEY_FILE="$BASE/api-key" \
-DSGB10_ENGINE_ARGS="--max-ctx 1048576 --slots 16 --big-slots 4 \
-  --setenv DSGB10_BUDGET=1 --setenv DSGB10_OEA=4,12,9 \
-  --setenv DSGB10_DRAFT1=6 --setenv DSGB10_WIDE=64 \
+DSGB10_ENGINE_ARGS="--max-ctx 1048576 --slots 48 --big-slots 4 \
+  --setenv DSGB10_BUDGET=1 \
+  --setenv DSGB10_DRAFT1=6 --setenv DSGB10_WIDE=128 \
   --setenv DSGB10_WIDE_COST=24,2.2,57,1.1 \
   --draft-head4 --draft-markov8 --setenv DSGB10_HEAD4_C1=1 \
   --setenv DSGB10_CF_MLP=$BASE/cfmlp_cml.bin --setenv DSGB10_CF_ALPHA=1.0 \
@@ -319,7 +335,7 @@ DSGB10_FRONT_ARGS="--tokenizer $CKPT/tokenizer.json --encoding 1017 --model-name
 DSGB10_KEY_FILE="$BASE/api-key" DSGB10_MODEL="DeepSeek-V4.1-Flash-1017" \
   python3 ../tools/bench/bench.py http://127.0.0.1:18893/v1/chat/completions c1 9
 DSGB10_KEY_FILE="$BASE/api-key" DSGB10_MODEL="DeepSeek-V4.1-Flash-1017" \
-  python3 ../tools/bench/bench.py http://127.0.0.1:18893/v1/chat/completions distinct 16
+  python3 ../tools/bench/bench.py http://127.0.0.1:18893/v1/chat/completions distinct 48
 ```
 
 ---
@@ -329,7 +345,7 @@ DSGB10_KEY_FILE="$BASE/api-key" DSGB10_MODEL="DeepSeek-V4.1-Flash-1017" \
 - **底层引擎、RoCE 环、核心核函数与草稿框架**：Andy Shu / [blaesus/dsgx10](https://github.com/blaesus/dsgx10)（MIT）
 - **多用户并发、1M 上下文、Wide64 宽步与 Stack4/v2 优化**：Pico / [Picom-code/pico-dgx-ds4](https://github.com/Picom-code/pico-dgx-ds4)（MIT）
 - **模型、DSpark 架构与多模态 PR**：DeepSeek、MiaAI-Lab
-- **本分支新增工作**：NVFP4 `Layout::L4` 转换/校验器、`sm_121a` 原生 NVFP4 MoE 内核与单元测试、MXFP4 Engram 适配、Safetensors Overlay 机制、`dsw_fold_mxfp4` 零损折叠工具、无损 Prefill `DSGB10_PF_ACOMB` 原子累加与 `DSGB10_PF_OVERLAP` 双流重叠路径，以及 4× DGX Spark 无交换机双轨 `/31` 环实测调优与实验报告（[`reports/`](reports/README.md)）。
+- **本分支新增工作**：NVFP4 `Layout::L4` 转换/校验器、`sm_121a` 原生 NVFP4 MoE 内核与单元测试、MXFP4 Engram 适配、Safetensors Overlay 机制、`dsw_fold_mxfp4` 零损折叠工具、无损 Prefill `DSGB10_PF_ACOMB` 原子累加与 `DSGB10_PF_OVERLAP` 双流重叠路径、无损 `Wide128` 与 64 并发槽位解码扩容，以及 4× DGX Spark 无交换机双轨 `/31` 环实测调优与实验报告（[`reports/`](reports/README.md)）。
 
 本项目继续沿用 MIT 协议（详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)），不包含任何模型权重。
 

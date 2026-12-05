@@ -3,8 +3,8 @@
   <rect x="24" y="24" width="1232" height="412" fill="none" stroke="#3a3a3a" stroke-width="1.5"/>
 
   <!-- Header -->
-  <text x="58" y="64" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="21" font-weight="700">跨 Commit 性能演进（4× DGX Spark 无交换机双轨 200G RoCE 环）</text>
-  <text x="58" y="89" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13">DeepSeek-V4.1-Flash-1017-NVFP4 · 仅记录各里程碑代码提交的同集群实测数据（持续追加）</text>
+  <text x="58" y="64" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="21" font-weight="700">跨 Commit 无损性能演进（4× DGX Spark 无交换机双轨 200G RoCE 环）</text>
+  <text x="58" y="89" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13">DeepSeek-V4.1-Flash-1017-NVFP4 · 仅记录各里程碑代码提交在严格无损口径下的同集群实测数据（持续追加）</text>
 
   <line x1="640" y1="110" x2="640" y2="416" stroke="#282828" stroke-width="1.2"/>
 
@@ -12,87 +12,95 @@
   <text x="58" y="128" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="700">Decode 解码吞吐（tok/s）</text>
 
   <!-- Left Legend -->
-  <line x1="298" y1="123" x2="320" y2="123" stroke="#ffffff" stroke-width="2.5"/>
-  <circle cx="309" cy="123" r="3.5" fill="#ffffff"/>
-  <text x="326" y="127" fill="#d8d8d8" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12">4 路并发</text>
+  <line x1="276" y1="123" x2="298" y2="123" stroke="#ffffff" stroke-width="2.5"/>
+  <circle cx="287" cy="123" r="3.5" fill="#ffffff"/>
+  <text x="304" y="127" fill="#d8d8d8" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12">无损并发峰值</text>
 
-  <line x1="392" y1="123" x2="414" y2="123" stroke="#b0b0b0" stroke-width="2.2" stroke-dasharray="6,3"/>
-  <rect x="400" y="120" width="6" height="6" fill="#b0b0b0"/>
-  <text x="420" y="127" fill="#a8a8a8" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12">Code c1</text>
+  <line x1="396" y1="123" x2="418" y2="123" stroke="#b0b0b0" stroke-width="2.2" stroke-dasharray="6,3"/>
+  <rect x="404" y="120" width="6" height="6" fill="#b0b0b0"/>
+  <text x="424" y="127" fill="#a8a8a8" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12">Code c1</text>
 
-  <line x1="486" y1="123" x2="508" y2="123" stroke="#787878" stroke-width="2.2" stroke-dasharray="2.5,3"/>
-  <polygon points="497,119 501,123 497,127 493,123" fill="#787878"/>
-  <text x="514" y="127" fill="#888888" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12">Chat c1</text>
+  <line x1="488" y1="123" x2="510" y2="123" stroke="#787878" stroke-width="2.2" stroke-dasharray="2.5,3"/>
+  <polygon points="499,119 503,123 499,127 495,123" fill="#787878"/>
+  <text x="516" y="127" fill="#888888" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12">Chat c1</text>
 
-  <!-- Left Gridlines & Y Labels (60..260 tok/s -> y 356..148) -->
+  <!-- Left Gridlines & Y Labels (0..500 tok/s -> y 356..148) -->
   <g stroke="#222222" stroke-width="1">
-    <line x1="108" y1="148" x2="602" y2="148"/>
-    <line x1="108" y1="200" x2="602" y2="200"/>
-    <line x1="108" y1="252" x2="602" y2="252"/>
-    <line x1="108" y1="304" x2="602" y2="304"/>
+    <line x1="108" y1="148" x2="608" y2="148"/>
+    <line x1="108" y1="200" x2="608" y2="200"/>
+    <line x1="108" y1="252" x2="608" y2="252"/>
+    <line x1="108" y1="304" x2="608" y2="304"/>
   </g>
-  <line x1="108" y1="356" x2="602" y2="356" stroke="#444444" stroke-width="1.2"/>
+  <line x1="108" y1="356" x2="608" y2="356" stroke="#444444" stroke-width="1.2"/>
   <g fill="#787878" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" text-anchor="end">
-    <text x="98" y="152">260</text>
-    <text x="98" y="204">210</text>
-    <text x="98" y="256">160</text>
-    <text x="98" y="308">110</text>
-    <text x="98" y="360">60</text>
+    <text x="98" y="152">500</text>
+    <text x="98" y="204">375</text>
+    <text x="98" y="256">250</text>
+    <text x="98" y="308">125</text>
+    <text x="98" y="360">0</text>
   </g>
 
-  <!-- Left Series 1: distinct 4 (141.1 -> 237.1 -> 237.1 -> 237.1) -->
-  <polyline points="152,271.7 288,171.8 424,171.8 560,171.8" fill="none" stroke="#ffffff" stroke-width="2.5"/>
-  <circle cx="152" cy="271.7" r="4.5" fill="#ffffff"/>
-  <circle cx="288" cy="171.8" r="4.5" fill="#ffffff"/>
-  <circle cx="424" cy="171.8" r="4.5" fill="#ffffff"/>
-  <circle cx="560" cy="171.8" r="4.5" fill="#ffffff"/>
+  <!-- Left Series 1: Lossless distinct peak OEA=0 (141.1 -> 348.9 -> 348.9 -> 348.9 -> 471.1) -->
+  <polyline points="158,297.3 262,210.9 366,210.9 470,210.9 574,160.0" fill="none" stroke="#ffffff" stroke-width="2.5"/>
+  <circle cx="158" cy="297.3" r="4.5" fill="#ffffff"/>
+  <circle cx="262" cy="210.9" r="4.5" fill="#ffffff"/>
+  <circle cx="366" cy="210.9" r="4.5" fill="#ffffff"/>
+  <circle cx="470" cy="210.9" r="4.5" fill="#ffffff"/>
+  <circle cx="574" cy="160.0" r="4.5" fill="#ffffff"/>
   <g fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" text-anchor="middle">
-    <text x="152" y="259">141.1</text>
-    <text x="288" y="160">237.1</text>
-    <text x="424" y="160">237.1</text>
-    <text x="560" y="160">237.1</text>
+    <text x="158" y="284">141.1</text>
+    <text x="262" y="198">348.9</text>
+    <text x="366" y="198">348.9</text>
+    <text x="470" y="198">348.9</text>
+    <text x="574" y="148">471.1</text>
   </g>
 
-  <!-- Left Series 2: Code c1 (112.0 -> 153.0 -> 153.0 -> 153.0) -->
-  <polyline points="152,301.9 288,259.3 424,259.3 560,259.3" fill="none" stroke="#b0b0b0" stroke-width="2.2" stroke-dasharray="7,3.5"/>
-  <rect x="148.5" y="298.4" width="7" height="7" fill="#b0b0b0"/>
-  <rect x="284.5" y="255.8" width="7" height="7" fill="#b0b0b0"/>
-  <rect x="420.5" y="255.8" width="7" height="7" fill="#b0b0b0"/>
-  <rect x="556.5" y="255.8" width="7" height="7" fill="#b0b0b0"/>
-  <g fill="#c0c0c0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" text-anchor="middle">
-    <text x="152" y="291">112.0</text>
-    <text x="288" y="248">153.0</text>
-    <text x="424" y="248">153.0</text>
-    <text x="560" y="248">153.0</text>
+  <!-- Left Series 2: Code c1 (112.0 -> 153.0 -> 153.0 -> 153.0 -> 153.0) -->
+  <polyline points="158,309.4 262,292.4 366,292.4 470,292.4 574,292.4" fill="none" stroke="#b0b0b0" stroke-width="2.2" stroke-dasharray="7,3.5"/>
+  <rect x="154.5" y="305.9" width="7" height="7" fill="#b0b0b0"/>
+  <rect x="258.5" y="288.9" width="7" height="7" fill="#b0b0b0"/>
+  <rect x="362.5" y="288.9" width="7" height="7" fill="#b0b0b0"/>
+  <rect x="466.5" y="288.9" width="7" height="7" fill="#b0b0b0"/>
+  <rect x="570.5" y="288.9" width="7" height="7" fill="#b0b0b0"/>
+  <g fill="#c0c0c0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700">
+    <text x="150" y="313" text-anchor="end">112.0</text>
+    <text x="262" y="280" text-anchor="middle">153.0</text>
+    <text x="366" y="280" text-anchor="middle">153.0</text>
+    <text x="470" y="280" text-anchor="middle">153.0</text>
+    <text x="574" y="280" text-anchor="middle">153.0</text>
   </g>
 
-  <!-- Left Series 3: Chat c1 (84.5 -> 86.6 -> 86.6 -> 86.6) -->
-  <polyline points="152,330.5 288,328.3 424,328.3 560,328.3" fill="none" stroke="#787878" stroke-width="2.2" stroke-dasharray="2.5,3.5"/>
-  <polygon points="152,325.5 157,330.5 152,335.5 147,330.5" fill="#787878"/>
-  <polygon points="288,323.3 293,328.3 288,333.3 283,328.3" fill="#787878"/>
-  <polygon points="424,323.3 429,328.3 424,333.3 419,328.3" fill="#787878"/>
-  <polygon points="560,323.3 565,328.3 560,333.3 555,328.3" fill="#787878"/>
+  <!-- Left Series 3: Chat c1 (84.5 -> 86.6 -> 86.6 -> 86.6 -> 86.6) -->
+  <polyline points="158,320.8 262,320.0 366,320.0 470,320.0 574,320.0" fill="none" stroke="#787878" stroke-width="2.2" stroke-dasharray="2.5,3.5"/>
+  <polygon points="158,315.8 163,320.8 158,325.8 153,320.8" fill="#787878"/>
+  <polygon points="262,315.0 267,320.0 262,325.0 257,320.0" fill="#787878"/>
+  <polygon points="366,315.0 371,320.0 366,325.0 361,320.0" fill="#787878"/>
+  <polygon points="470,315.0 475,320.0 470,325.0 465,320.0" fill="#787878"/>
+  <polygon points="574,315.0 579,320.0 574,325.0 569,320.0" fill="#787878"/>
   <g fill="#909090" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" text-anchor="middle">
-    <text x="152" y="349">84.5</text>
-    <text x="288" y="347">86.6</text>
-    <text x="424" y="347">86.6</text>
-    <text x="560" y="347">86.6</text>
+    <text x="158" y="339">84.5</text>
+    <text x="262" y="338">86.6</text>
+    <text x="366" y="338">86.6</text>
+    <text x="470" y="338">86.6</text>
+    <text x="574" y="338">86.6</text>
   </g>
 
   <!-- Left X-axis commit labels -->
   <g text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#d0d0d0">
-    <text x="152" y="376">b5ae43e</text>
-    <text x="288" y="376">8ed6cbf</text>
-    <text x="424" y="376">889f693</text>
-    <text x="560" y="376">6c5a9ab</text>
+    <text x="158" y="376">b5ae43e</text>
+    <text x="262" y="376">8ed6cbf</text>
+    <text x="366" y="376">889f693</text>
+    <text x="470" y="376">6c5a9ab</text>
+    <text x="574" y="376">07bb74e</text>
   </g>
   <g text-anchor="middle" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#787878">
-    <text x="152" y="394">NVFP4 L4 初版</text>
-    <text x="288" y="394">MXFP4 折叠+v2.8</text>
-    <text x="424" y="394">PF_ACOMB=10</text>
-    <text x="560" y="394">PF_OVERLAP=7</text>
+    <text x="158" y="394">NVFP4 初版</text>
+    <text x="262" y="394">MXFP4+16槽</text>
+    <text x="366" y="394">PF_ACOMB=10</text>
+    <text x="470" y="394">PF_OVERLAP=7</text>
+    <text x="574" y="394">Wide128+64槽</text>
   </g>
-  <text x="58" y="420" fill="#707070" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12">注：8ed6cbf 起启用 16 槽位，16 路并发达 distinct 16 = 404.3 · copies 16 = 460.9 tok/s</text>
+  <text x="58" y="420" fill="#707070" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11.5">注：主线为无损 OEA=0（copies 48 达 565.2）；可选有损 OEA 下 distinct 48 / copies 64 达 537.5 / 637.5</text>
 
   <!-- ================= RIGHT PANEL: COLD PREFILL ================= -->
   <text x="676" y="128" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="700">冷 Prefill 吞吐（tok/s）</text>
@@ -108,11 +116,11 @@
 
   <!-- Right Gridlines & Y Labels (10200..11400 tok/s -> y 356..148) -->
   <g stroke="#222222" stroke-width="1">
-    <line x1="740" y1="148" x2="1224" y2="148"/>
-    <line x1="740" y1="217.3" x2="1224" y2="217.3"/>
-    <line x1="740" y1="286.7" x2="1224" y2="286.7"/>
+    <line x1="740" y1="148" x2="1228" y2="148"/>
+    <line x1="740" y1="217.3" x2="1228" y2="217.3"/>
+    <line x1="740" y1="286.7" x2="1228" y2="286.7"/>
   </g>
-  <line x1="740" y1="356" x2="1224" y2="356" stroke="#444444" stroke-width="1.2"/>
+  <line x1="740" y1="356" x2="1228" y2="356" stroke="#444444" stroke-width="1.2"/>
   <g fill="#787878" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" text-anchor="end">
     <text x="730" y="152">11.4k</text>
     <text x="730" y="221">11.0k</text>
@@ -120,44 +128,50 @@
     <text x="730" y="360">10.2k</text>
   </g>
 
-  <!-- Right Series 1: 80K-87K (10528 -> 10861 -> 10989 -> 11303) -->
-  <polyline points="786,299.1 919,241.4 1052,219.2 1185,164.8" fill="none" stroke="#ffffff" stroke-width="2.5"/>
-  <circle cx="786" cy="299.1" r="4.5" fill="#ffffff"/>
-  <circle cx="919" cy="241.4" r="4.5" fill="#ffffff"/>
-  <circle cx="1052" cy="219.2" r="4.5" fill="#ffffff"/>
-  <circle cx="1185" cy="164.8" r="4.5" fill="#ffffff"/>
-  <g fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" text-anchor="middle">
-    <text x="786" y="286">10,528</text>
-    <text x="919" y="228">10,861</text>
-    <text x="1052" y="206">10,989</text>
-    <text x="1185" y="152">11,303</text>
+  <!-- Right Series 1: 80K-87K (10528 -> 10861 -> 10989 -> 11303 -> 11303) -->
+  <polyline points="776,299.1 882,241.4 988,219.2 1094,164.8 1200,164.8" fill="none" stroke="#ffffff" stroke-width="2.5"/>
+  <circle cx="776" cy="299.1" r="4.5" fill="#ffffff"/>
+  <circle cx="882" cy="241.4" r="4.5" fill="#ffffff"/>
+  <circle cx="988" cy="219.2" r="4.5" fill="#ffffff"/>
+  <circle cx="1094" cy="164.8" r="4.5" fill="#ffffff"/>
+  <circle cx="1200" cy="164.8" r="4.5" fill="#ffffff"/>
+  <g fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" text-anchor="middle">
+    <text x="776" y="286">10,528</text>
+    <text x="882" y="228">10,861</text>
+    <text x="988" y="206">10,989</text>
+    <text x="1094" y="152">11,303</text>
+    <text x="1200" y="152">11,303</text>
   </g>
 
-  <!-- Right Series 2: 48K-56K (10313 -> 10797 -> 10957 -> 11227) -->
-  <polyline points="786,336.4 919,252.5 1052,224.8 1185,178.0" fill="none" stroke="#9a9a9a" stroke-width="2.2" stroke-dasharray="7,3.5"/>
-  <rect x="782.5" y="332.9" width="7" height="7" fill="#9a9a9a"/>
-  <rect x="915.5" y="249.0" width="7" height="7" fill="#9a9a9a"/>
-  <rect x="1048.5" y="221.3" width="7" height="7" fill="#9a9a9a"/>
-  <rect x="1181.5" y="174.5" width="7" height="7" fill="#9a9a9a"/>
-  <g fill="#a8a8a8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" text-anchor="middle">
-    <text x="786" y="324">10,313</text>
-    <text x="919" y="271">10,797</text>
-    <text x="1052" y="243">10,957</text>
-    <text x="1185" y="197">11,227</text>
+  <!-- Right Series 2: 48K-56K (10313 -> 10797 -> 10957 -> 11227 -> 11227) -->
+  <polyline points="776,336.4 882,252.5 988,224.8 1094,178.0 1200,178.0" fill="none" stroke="#9a9a9a" stroke-width="2.2" stroke-dasharray="7,3.5"/>
+  <rect x="772.5" y="332.9" width="7" height="7" fill="#9a9a9a"/>
+  <rect x="878.5" y="249.0" width="7" height="7" fill="#9a9a9a"/>
+  <rect x="984.5" y="221.3" width="7" height="7" fill="#9a9a9a"/>
+  <rect x="1090.5" y="174.5" width="7" height="7" fill="#9a9a9a"/>
+  <rect x="1196.5" y="174.5" width="7" height="7" fill="#9a9a9a"/>
+  <g fill="#a8a8a8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" text-anchor="middle">
+    <text x="776" y="324">10,313</text>
+    <text x="882" y="271">10,797</text>
+    <text x="988" y="243">10,957</text>
+    <text x="1094" y="197">11,227</text>
+    <text x="1200" y="197">11,227</text>
   </g>
 
   <!-- Right X-axis commit labels -->
   <g text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#d0d0d0">
-    <text x="786" y="376">b5ae43e</text>
-    <text x="919" y="376">8ed6cbf</text>
-    <text x="1052" y="376">889f693</text>
-    <text x="1185" y="376">6c5a9ab</text>
+    <text x="776" y="376">b5ae43e</text>
+    <text x="882" y="376">8ed6cbf</text>
+    <text x="988" y="376">889f693</text>
+    <text x="1094" y="376">6c5a9ab</text>
+    <text x="1200" y="376">07bb74e</text>
   </g>
   <g text-anchor="middle" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#787878">
-    <text x="786" y="394">NVFP4 L4 初版</text>
-    <text x="919" y="394">MXFP4 折叠+v2.8</text>
-    <text x="1052" y="394">PF_ACOMB=10</text>
-    <text x="1185" y="394">PF_OVERLAP=7</text>
+    <text x="776" y="394">NVFP4 初版</text>
+    <text x="882" y="394">MXFP4+16槽</text>
+    <text x="988" y="394">PF_ACOMB=10</text>
+    <text x="1094" y="394">PF_OVERLAP=7</text>
+    <text x="1200" y="394">Wide128+64槽</text>
   </g>
-  <text x="676" y="420" fill="#707070" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12">同集群 TensorFold 冷 Prefill 基线：4,365 tok/s（当前 6c5a9ab 达其 2.59×）</text>
+  <text x="676" y="420" fill="#707070" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12">同集群 TensorFold 冷 Prefill 基线：4,365 tok/s（当前无损路径达其 2.59×）</text>
 </svg>
