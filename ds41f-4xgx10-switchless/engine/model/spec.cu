@@ -195,10 +195,14 @@ struct IfHandles {
   cudaGraphConditionalHandle h[ops::kMaxSess];
   int n;  // entries with an if node (the batch graph's bents); the others' handles do not exist
 };
+struct CertHandles {
+  cudaGraphConditionalHandle h[kDecodeRows];
+  int n;
+};
 __global__ void k_spec_in_batch(const ops::StepIn* ring, uint32_t* counter, const ops::SpecState* ss, ops::StepIn* d,
                                 int* row0, int* stab, int* bent, int* pstab, cudaGraphConditionalHandle hsw,
                                 IfHandles hif, cudaGraphConditionalHandle hpass, IfHandles hchk, int ndb, int xmask,
-                                int xbase, int cgm) {
+                                int xbase, int cgm, CertHandles hcert) {
   constexpr int n = sizeof(ops::StepIn) / 4;
   const uint32_t slot = *counter % ops::kInSlots;
   for (int i = threadIdx.x; i < n; i += blockDim.x)
@@ -230,6 +234,14 @@ __global__ void k_spec_in_batch(const ops::StepIn* ring, uint32_t* counter, cons
       int j = 0;
       for (int i = 0; i < body - kDecodeRows; ++i) j += (xmask >> i) & 1;
       body = xbase + j;
+    }
+    if (hcert.n > 0) {
+      bool ok = body >= 0 && body < hcert.n && d->rows == body + 1;
+      for (int r = 0; ok && r < d->rows; ++r) {
+        const ops::StepSamp& sp = d->samp[min(max(d->sess[r], 0), ops::kMaxSess - 1)];
+        ok = !(sp.temperature > 0.f) && sp.n_top <= 0;
+      }
+      for (int i = 0; i < hcert.n; ++i) cudaGraphSetConditional(hcert.h[i], (ok && i == body) ? 1u : 0u);
     }
     cudaGraphSetConditional(hsw, (unsigned)body);
     for (int k = 0; k < hif.n; ++k) cudaGraphSetConditional(hif.h[k], d->sess_on[k] ? 1u : 0u);
@@ -749,6 +761,35 @@ void Model::Impl::bind_spec(dsw::WeightFile& wf, const dsw::WeightFile* draft) {
     dw.markov8 = q, dw.markov8_s = s;
     sp.whole.push_back(q), sp.whole.push_back(s);
   }
+  const int b4_mode = getenv("DSGB10_DRAFT_BLOCKS4") ? atoi(getenv("DSGB10_DRAFT_BLOCKS4")) : (opt.draft_blocks4 ? 1 : 0);
+  if (b4_mode > 0) {
+    if (getenv("DSPARK_SIM")) die("model: --draft-blocks4 / DSGB10_DRAFT_BLOCKS4 with DSPARK_SIM");
+    const bool mse = (b4_mode == 2);
+    auto make_x = [&](const uint8_t* w8, const uint8_t* s8, const uint8_t*& w4, const uint8_t*& s4, int N, int K) {
+      uint8_t* q = dalloc<uint8_t>((size_t)N * K / 2);
+      uint8_t* s = dalloc<uint8_t>((size_t)N * K / 32);
+      dspark::fp4_tiles_x(w8, s8, q, s, N, K, true, mse, st);
+      w4 = q, s4 = s;
+      sp.whole.push_back(q), sp.whole.push_back(s);
+    };
+    auto make_w = [&](const uint8_t* w8, const uint8_t* s8, const uint8_t*& w4, const uint8_t*& s4, int N, int K) {
+      uint8_t* q = dalloc<uint8_t>((size_t)N * K / 2);
+      uint8_t* s = dalloc<uint8_t>((size_t)N * K / 32);
+      dspark::fp4_tiles_w(w8, s8, q, s, N, K, true, mse, st);
+      w4 = q, s4 = s;
+      sp.whole.push_back(q), sp.whole.push_back(s);
+    };
+    make_x(dw.main_proj, dw.main_proj_s, dw.main_proj4, dw.main_proj4_s, kDim / kRanks, dspark::kMainK);
+    for (int i = 0; i < dspark::kBlocks; ++i) {
+      dspark::BlockW& b = dw.b[i];
+      make_x(b.wq_b, b.wq_b_s, b.wq_b4, b.wq_b4_s, 8192, dspark::kQLora);
+      make_w(b.wo_a, b.wo_a_s, b.wo_a4, b.wo_a4_s, 2048, 4096);
+      make_x(b.wo_b, b.wo_b_s, b.wo_b4, b.wo_b4_s, kDim, 2048);
+    }
+    if (rank == 0)
+      std::printf("draft blocks as MXFP4: main_proj + 3 x (wq_b, wo_a, wo_b), 57.2 MB/rank (%s scale)\n",
+                  mse ? "min-MSE" : "amax");
+  }
   // EXPERIMENT, measurement only (the draft pass study): DSPARK_SIM, a comma list of fp4blocks (the blocks' e4m3
   // matrices and main_proj), fp4head (the FP8 head copy) and fp8markov (the Markov head), rounds those weights of
   // the drafter in place to the cheaper format's values (dspark::sim_fp4, sim_fp8_l2). Drafts only: the tokens
@@ -1112,6 +1153,10 @@ cudaGraphExec_t Model::Impl::spec_batch_graph(int ctx, bool cg) {
   int xbodies = 0, xrows[ops::kNumWideBuckets] = {};
   for (int i = 0; i < ops::kNumWideBuckets; ++i)
     if ((xmask >> i) & 1) xrows[xbodies++] = ops::wide_bucket_rows(i);
+  static const bool cert_b = getenv("DSGB10_CERT_BATCH") && atoi(getenv("DSGB10_CERT_BATCH")) != 0;
+  CertHandles hcert{};
+  hcert.n = (!cg && cert.on && cert_b) ? std::min(pb, (int)kDecodeRows) : 0;
+  for (int i = 0; i < hcert.n; ++i) CUDA_CHECK(cudaGraphConditionalHandleCreate(&hcert.h[i], g, 0, 0));
   const bool noif = opt.bgraph_noif, check = opt.bgraph_check;
   IfHandles hif{}, hchk{};
   hif.n = noif ? 0 : sp.bents;  // a handle per if node, no more: a handle no node uses is an error at instantiate
@@ -1121,7 +1166,7 @@ cudaGraphExec_t Model::Impl::spec_batch_graph(int ctx, bool cg) {
   // the step's rows, the switch's value, the ifs' and the passes' switch's
   CUDA_CHECK(cudaStreamBeginCaptureToGraph(st, g, nullptr, nullptr, 0, mode));
   k_spec_in_batch<<<1, 128, 0, st>>>(in_h, in_ctr, sp.ss, in_d, sp.row0, sp.stab, sp.bent, sp.pstab, hsw, hif, hpass,
-                                     hchk, dspark::draft_rows_batch(), xmask, pb, cg ? 1 : 0);
+                                     hchk, dspark::draft_rows_batch(), xmask, pb, cg ? 1 : 0, hcert);
   CUDA_CHECK(cudaGetLastError());
   cudaStreamCaptureStatus cs;
   const cudaGraphNode_t* deps = nullptr;
@@ -1138,13 +1183,16 @@ cudaGraphExec_t Model::Impl::spec_batch_graph(int ctx, bool cg) {
   cudaGraphNode_t sw;
   CUDA_CHECK(cudaGraphAddNode(&sw, g, head.data(), nullptr, head.size(), &cp));
   mh_on = true;
-  for (int b = 0; b < pb + xbodies; ++b) {  // body b: b + 1 rows, or a wide bucket's rows (pad rows past the step's)
+  const int total_bodies = pb + xbodies;
+  for (int b = 0; b < total_bodies; ++b) {  // body b: b + 1 rows, a wide bucket's rows, or an exact solo body
     const int R = b >= pb ? xrows[b - pb] : b < kDecodeRows ? b + 1 : ops::wide_bucket_rows(b - kDecodeRows);
     CUDA_CHECK(cudaStreamBeginCaptureToGraph(st, cp.conditional.phGraph_out[b], nullptr, nullptr, 0, mode));
-    g_xbody = b >= pb;  // copy drafts: the exact kernels (DSGB10_NORM_EXACT, DSGB10_WIDE_EXACT) in these bodies only
+    g_xbody = (b >= pb);  // copy drafts: the exact kernels in solo bodies only
+    cert_sw_on = (b < hcert.n);
+    if (cert_sw_on) cert_sw = hcert.h[b];
     g_ctail = copyt;
     forward_rows(R, ctx, 0, nullptr, 0);
-    g_xbody = false, g_ctail = false;
+    g_xbody = false, cert_sw_on = false, g_ctail = false;
     // the verdicts, per entry: the sampler's grid by the body's rows (16 rows: the launch of before wide64)
     ops::sample(ch, logits, kVocabPart * rank, in_d, ctl_h, out_h, fb, samp_ctr, st, sp.ss,
                 R > kDecodeRows ? kMaxRows : kDecodeRows);
@@ -1152,13 +1200,15 @@ cudaGraphExec_t Model::Impl::spec_batch_graph(int ctx, bool cg) {
   }
   mh_on = false;
   size_t nodes = 0;
+  if (hcert.n && rank == 0 && gmap.empty())
+    std::fprintf(stderr, "model: DSGB10_CERT_BATCH=1: inline certified head switches in 1..%d row batch bodies\n", hcert.n);
   if (xbodies && rank == 0 && gmap.empty()) {
     std::fprintf(stderr, "model: DSGB10_EXACT_SOLO=%d: %d exact bodies (", xmask, xbodies);
     for (int i = 0; i < xbodies; ++i) std::fprintf(stderr, "%s%d", i ? ", " : "", xrows[i]);
     std::fprintf(stderr, " rows) for wide steps of one entry%s; every other step runs the bodies of before\n",
                  cg ? ", in the copy step graph (verify steps that carry a copy window)" : "");
   }
-  for (int b = 0; b < pb + xbodies; ++b) {
+  for (int b = 0; b < total_bodies; ++b) {
     size_t k = 0;
     CUDA_CHECK(cudaGraphGetNodes(cp.conditional.phGraph_out[b], nullptr, &k));
     nodes += k;

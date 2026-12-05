@@ -9,7 +9,7 @@ use crate::encoding::{api_tool_name, encode_messages, Delta, EncodeOptions, Enco
 use crate::engine::{EngineClient, Event as EngineEvent};
 use crate::gate::{Gate, Pass, Refused, RETRY_AFTER_S};
 use crate::guard::{LoopGuard, StopMatcher, LINE_WINDOW_TOKENS};
-use crate::protocol::{DoneReason, Submit, FLAG_KEEP, FLAG_SEED};
+use crate::protocol::{DoneReason, Submit, FLAG_KEEP, FLAG_LOGPROBS, FLAG_SEED};
 use crate::pyjson::truthy;
 use crate::session::SessionTable;
 use crate::tokenizer::{StreamDecoder, Tokenizer};
@@ -283,6 +283,8 @@ pub struct Prepared {
     /// copy drafts: the texts of the request's `prediction` (OpenAI's predicted outputs), in order; empty
     /// for none or for a shape this server does not know
     pub prediction: Vec<String>,
+    pub logprobs: bool,
+    pub top_logprobs: u32,
 }
 
 /// The request's `prediction` as texts: `{"type": "content", "content": "text"}` or `"content": [{"type":
@@ -590,6 +592,14 @@ pub fn prepare(cfg: &ServerConfig, req: &Value) -> Result<Prepared, String> {
     let ignore_eos = truthy(r.get("ignore_eos"));
     let stream = truthy(r.get("stream"));
     let include_usage = truthy(r.get("stream_options").and_then(|s| s.get("include_usage")));
+    let logprobs = truthy(r.get("logprobs"));
+    let top_logprobs = match r.get("top_logprobs").filter(|v| !v.is_null()) {
+        None => 0,
+        Some(v) => match num_i64(v) {
+            Some(n) if (0..=20).contains(&n) => n as u32,
+            _ => return Err("top_logprobs must be an integer in 0..=20".into()),
+        },
+    };
     Ok(Prepared {
         prompt,
         mode,
@@ -605,6 +615,8 @@ pub fn prepare(cfg: &ServerConfig, req: &Value) -> Result<Prepared, String> {
         stop_ids,
         ignore_eos,
         prediction: if cfg.prediction { prediction_texts(r.get("prediction")) } else { Vec::new() },
+        logprobs,
+        top_logprobs,
         images,
         rows_held: None,
     })
@@ -669,6 +681,9 @@ struct Gen {
     done: bool,
     t0: Instant,
     first_token: Option<Instant>,
+    want_logprobs: bool,
+    n_top: usize,
+    raw_lps: Vec<(f32, Vec<(u32, f32)>)>,
 }
 
 impl Gen {
@@ -683,8 +698,16 @@ impl Gen {
             match ev {
                 EngineEvent::Tokens(t) => {
                     self.first_token.get_or_insert_with(Instant::now);
-                    for &id in &t.ids {
+                    for (ti, &id) in t.ids.iter().enumerate() {
                         self.ids.push(id);
+                        if self.want_logprobs {
+                            let lp = t.logprobs.as_ref().and_then(|v| v.get(ti).copied()).unwrap_or(0.0);
+                            let top = match (&t.top, self.n_top) {
+                                (Some(v), k) if k > 0 && v.len() >= (ti + 1) * k => v[ti * k..(ti + 1) * k].to_vec(),
+                                _ => Vec::new(),
+                            };
+                            self.raw_lps.push((lp, top));
+                        }
                         if self.stopped.is_some() {
                             continue;
                         }
@@ -794,6 +817,37 @@ impl Gen {
     fn parser_was_thinking(&self) -> bool {
         self.prompt_text.ends_with(crate::encoding::THINK_START)
     }
+
+    fn logprobs_json(&self) -> Value {
+        if !self.want_logprobs {
+            return Value::Null;
+        }
+        let tok_obj = |id: u32, lp: f32| {
+            let tb = self.app.tok.token_bytes(id);
+            json!({
+                "token": String::from_utf8_lossy(tb),
+                "token_id": id,
+                "logprob": lp,
+                "bytes": tb,
+            })
+        };
+        let n = self.kept.min(self.ids.len()).min(self.raw_lps.len());
+        let mut content = Vec::with_capacity(n);
+        for i in 0..n {
+            let id = self.ids[i];
+            let (lp, ref top) = self.raw_lps[i];
+            let tb = self.app.tok.token_bytes(id);
+            let top_arr: Vec<Value> = top.iter().map(|&(tid, tlp)| tok_obj(tid, tlp)).collect();
+            content.push(json!({
+                "token": String::from_utf8_lossy(tb),
+                "token_id": id,
+                "logprob": lp,
+                "bytes": tb,
+                "top_logprobs": top_arr,
+            }));
+        }
+        json!({"content": content})
+    }
 }
 
 impl Drop for Gen {
@@ -867,8 +921,9 @@ async fn start(app: &Arc<App>, p: &Prepared, pass: Pass) -> Result<Gen, ApiError
         max_new_tokens: max_new,
         flags: FLAG_KEEP
             | if p.seed.is_some() { FLAG_SEED } else { 0 }
+            | if p.logprobs { FLAG_LOGPROBS } else { 0 }
             | if prediction.is_empty() { 0 } else { crate::protocol::FLAG_PREDICTION },
-        n_top_logprobs: 0,
+        n_top_logprobs: if p.logprobs { p.top_logprobs } else { 0 },
         prefix_hint: plan.reused as u32,
         stop_ids: stop_ids.clone(),
         prompt: plan.ids.clone(),
@@ -904,6 +959,9 @@ async fn start(app: &Arc<App>, p: &Prepared, pass: Pass) -> Result<Gen, ApiError
         done: false,
         t0: Instant::now(),
         first_token: None,
+        want_logprobs: p.logprobs,
+        n_top: if p.logprobs { p.top_logprobs as usize } else { 0 },
+        raw_lps: Vec::new(),
     })
 }
 
@@ -951,8 +1009,10 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
         top_p: p.top_p,
         top_k: p.top_k,
         max_new_tokens: max_new,
-        flags: crate::protocol::FLAG_IMAGES | if p.seed.is_some() { FLAG_SEED } else { 0 },
-        n_top_logprobs: 0,
+        flags: crate::protocol::FLAG_IMAGES
+            | if p.seed.is_some() { FLAG_SEED } else { 0 }
+            | if p.logprobs { FLAG_LOGPROBS } else { 0 },
+        n_top_logprobs: if p.logprobs { p.top_logprobs } else { 0 },
         prefix_hint: 0,
         stop_ids: stop_ids.clone(),
         prompt: ids.clone(),
@@ -984,6 +1044,9 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
         done: false,
         t0: Instant::now(),
         first_token: None,
+        want_logprobs: p.logprobs,
+        n_top: if p.logprobs { p.top_logprobs as usize } else { 0 },
+        raw_lps: Vec::new(),
     })
 }
 
@@ -1063,7 +1126,7 @@ async fn chat(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> R
         message["tool_calls"] = Value::Array(calls);
     }
     let body = json!({"id": id, "object": "chat.completion", "created": created, "model": model,
-        "choices": [{"index": 0, "message": message, "logprobs": null, "finish_reason": finish.as_str()}],
+        "choices": [{"index": 0, "message": message, "logprobs": gen.logprobs_json(), "finish_reason": finish.as_str()}],
         "usage": usage.json()});
     (StatusCode::OK, [("content-type", "application/json")], body.to_string()).into_response()
 }

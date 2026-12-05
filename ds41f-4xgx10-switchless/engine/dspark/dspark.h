@@ -70,10 +70,15 @@ struct BlockW {
   // their 9 collectives.
   const float *attn_fn_all = nullptr, *ffn_fn_all = nullptr;
   const uint8_t* gate_all = nullptr;
+  // Optional MXFP4 copies (--draft-blocks4 / DSGB10_DRAFT_BLOCKS4): wq_b and wo_b in gemv_fp4x layout, wo_a in gemv_fp4w_woa layout.
+  const uint8_t *wq_b4 = nullptr, *wq_b4_s = nullptr;
+  const uint8_t *wo_a4 = nullptr, *wo_a4_s = nullptr;
+  const uint8_t *wo_b4 = nullptr, *wo_b4_s = nullptr;
 };
 struct Weights {
   BlockW b[kBlocks];
   const uint8_t *main_proj, *main_proj_s;  // e4m3 [1280][15360] L1 (this rank's outputs), ue8m0 [40][480]
+  const uint8_t *main_proj4 = nullptr, *main_proj4_s = nullptr;  // optional MXFP4 copy (gemv_fp4x layout)
   const uint16_t *main_norm, *norm;        // mtp.0.main_norm; mtp.2.norm (the head's)
   const uint16_t* embed;                   // bf16 [129280][5120], the main model's (replicated)
   const uint8_t* head;                     // bf16 [32320][5120] L2, the main model's vocab slice
@@ -112,6 +117,14 @@ void head_fp8_bound(const uint8_t* head, const uint8_t* q, const uint8_t* s, dou
 // [32 lanes][16 B]: lane l's piece p, row l / 4's k = 64p + 8(l % 4) + i, then 64p + 32 + 8(l % 4) + i,
 // i = 0..7), the scales [N/32][8]. q: kVocabRank * kMarkov bytes, s: their / 1024.
 void markov_fp8(const uint8_t* markov_head, uint8_t* q, uint8_t* s, cudaStream_t st);
+// MXFP4 copies of DSpark's dense FP8 projections (--draft-blocks4 / DSGB10_DRAFT_BLOCKS4):
+// fp4_tiles_x: for dsk::gemv_fp4x (main_proj, wq_b, wo_b); q4: N*K/2 bytes, s4: N*K/32 bytes.
+// fp4_tiles_w: for dsk::gemv_fp4w_woa (wo_a); q4: N*K/2 bytes, s4: N*K/32 bytes (dies if a scale exceeds 128).
+// mse=true selects the ue8m0 exponent per 32-weight group minimizing L2 reconstruction error; mse=false uses amax/6.
+void fp4_tiles_x(const uint8_t* w8, const uint8_t* s8, uint8_t* q4, uint8_t* s4, int N, int K, bool l1, bool mse,
+                 cudaStream_t st);
+void fp4_tiles_w(const uint8_t* w8, const uint8_t* s8, uint8_t* q4, uint8_t* s4, int N, int K, bool l1, bool mse,
+                 cudaStream_t st);
 
 // EXPERIMENT, measurement only (the draft pass study, docs/engine.md "The draft pass's approximations"): the
 // drafter's weights rounded in place to the values a cheaper format holds, so that spectf measures the drafts

@@ -302,6 +302,7 @@ struct Args {
   bool snap_all = false;
   size_t ring_cap = 4u << 20;  // the ring's per-rank collective size (prefill's bulk collectives post cap / 4)
   bool spec = false, no_spec = false, draft_fp8 = false, draft_bf16 = false, draft_head4 = false, draft_markov8 = false;
+  bool draft_blocks4 = false;
   bool head_raw = false, no_l2pf = false;
   std::string draft_weights;  // --draft-weights FILE: the drafter (mtp.*) from this rank file instead of --weights
   int spec_drafts = -1;  // blk7: -1: the one-session pass's rows (dspark::draft_rows(), DSGB10_DRAFT_MAX; 5 by default)
@@ -403,6 +404,7 @@ Args parse(int argc, char** argv) {
     else if (s == "--draft-bf16") a.draft_bf16 = true;
     else if (s == "--draft-head4") a.draft_head4 = true;
     else if (s == "--draft-markov8") a.draft_markov8 = true;
+    else if (s == "--draft-blocks4") a.draft_blocks4 = true;
     else if (s == "--tree-probe") a.tree_probe = val();
     else if (s == "--tree-sib") a.tree_sib = std::atoi(val().c_str());
     else if (s == "--seq-list") a.seq_list = val();
@@ -532,7 +534,8 @@ uint64_t run_id(const Args& a) {
   if (!a.draft_weights.empty()) file(a.draft_weights);
   if (!a.no_engram) file(a.hashmap), file(a.shard[0]), file(a.shard[1]);
   const int64_t o[] = {a.max_ctx, a.exact, a.spec, a.draft_fp8, a.prefill_rows, a.small_rows, a.snap_every,
-                       a.no_engram, a.layers, a.first, (int64_t)a.ring_cap, a.draft_head4, a.draft_markov8};
+                       a.no_engram, a.layers, a.first, (int64_t)a.ring_cap, a.draft_head4, a.draft_markov8,
+                       a.draft_blocks4};
   return keepfile::fnv(o, sizeof o, h);
 }
 
@@ -586,7 +589,7 @@ int main(int argc, char** argv) {
   mo.prefill_rows = a.prefill_rows;
   mo.wave_probe = a.wave_probe, mo.wave_probe_at = a.wave_probe_at;
   mo.draft_fp8 = a.draft_fp8;
-  mo.draft_head4 = a.draft_head4, mo.draft_markov8 = a.draft_markov8;
+  mo.draft_head4 = a.draft_head4, mo.draft_markov8 = a.draft_markov8, mo.draft_blocks4 = a.draft_blocks4;
   mo.tree_probe = !a.tree_probe.empty();
   mo.slots = a.slots;
   mo.big_slots = a.big_slots;

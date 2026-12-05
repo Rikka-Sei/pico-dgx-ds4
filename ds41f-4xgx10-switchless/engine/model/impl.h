@@ -258,6 +258,8 @@ struct Model::Impl {
     uint32_t* stats = nullptr;  // steps, rows checked, mismatches, surviving CTAs (sum), max ratio bits, max CTAs, forced
   } cert;
   bool cert_cap = false;  // capturing a certified body
+  bool cert_sw_on = false;
+  cudaGraphConditionalHandle cert_sw{};
   void cert_setup(const uint8_t* head_raw, const uint8_t* q, const uint8_t* s);
   void cert_head(int R);
 

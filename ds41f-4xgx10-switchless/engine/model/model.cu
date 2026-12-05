@@ -1275,7 +1275,7 @@ void Model::Impl::forward(int R, int ctx, uint32_t flags, Sink* sink, int pos0) 
 namespace {
 constexpr int kCertRowsCta = 16;                       // the head GEMV's output rows per CTA (chead: mt 2, wn 1)
 constexpr int kCertCtas = kVocabPart / kCertRowsCta;
-constexpr int kCertRows = 8;                           // step rows of a certified body, at most (argmax_rows: an even count)
+constexpr int kCertRows = kDecodeRows;                 // step rows of a certified body, at most (1..8 solo, up to 16 with DSGB10_CERT_BATCH)
 static_assert(kVocabPart % kCertRowsCta == 0 && kMaxSessRows <= kCertRows, "cert");
 
 // Row b = blockIdx.x: xn[b] = an upper bound of ||x_b||_2 (x the normed final hidden); cand[b] = this rank's largest
@@ -1400,17 +1400,18 @@ __global__ void __launch_bounds__(1024) k_cert_check(const float* logits, const 
 
 void Model::Impl::cert_head(int R) {
   if (R > kCertRows) die("model: a certified body of %d rows", R);
+  const int cr = R <= dsk::kLowRows ? dsk::kLowRows : kCertRows;
   dsk::rmsnorm(yraw, norm_w, R, kDim, kNormEps, hfin, nullptr, nullptr, st);
   dsk::gemv_fp8w_f32(hfin, R, cert.h8, cert.h8s, kVocabPart, kDim, cert.clog, dsk::GemvCfg{2, 1, 8}, st);
-  attn::launch(k_cert_lo, dim3(kCertRows), dim3(1024), 0, st, false, (const float*)cert.clog, (const bf16*)hfin,
+  attn::launch(k_cert_lo, dim3(cr), dim3(1024), 0, st, false, (const float*)cert.clog, (const bf16*)hfin,
                (const float*)cert.B, R, kVocabPart * rank, cert.xn, cert.cand, cert.mask, cert.stats, cert.bscale);
-  comm::argmax_rows(ch, cert.cand, cert.gcand, kCertRows, st);  // COLLECTIVE: each row's threshold over the ranks
-  attn::launch(k_cert_mask, dim3(kCertRows), dim3(1024), 0, st, false, (const float*)cert.clog, (const float*)cert.B,
+  comm::argmax_rows(ch, cert.cand, cert.gcand, cr, st);  // COLLECTIVE: each row's threshold over the ranks
+  attn::launch(k_cert_mask, dim3(cr), dim3(1024), 0, st, false, (const float*)cert.clog, (const float*)cert.B,
                (const float*)cert.xn, (const comm::ArgMax*)cert.gcand, R, logits, cert.mask, cert.stats, cert.force);
   dsk::gemv_bf16x_norm_masked(yraw, norm_w, kNormEps, R, head, kVocabPart, kDim, logits, chead, cert.mask, st);
   if (cert.check) {
     dsk::gemv_bf16x_norm(yraw, norm_w, kNormEps, R, head, kVocabPart, kDim, cert.logits2, nullptr, chead, st);
-    attn::launch(k_cert_check, dim3(kCertRows), dim3(1024), 0, st, false, (const float*)logits, (const float*)cert.logits2,
+    attn::launch(k_cert_check, dim3(cr), dim3(1024), 0, st, false, (const float*)logits, (const float*)cert.logits2,
                  (const float*)cert.clog, (const float*)cert.B, (const float*)cert.xn, R, (const uint8_t*)cert.mask,
                  cert.stats, (const comm::ArgMax*)cert.gcand);
   }
@@ -1491,19 +1492,46 @@ void Model::Impl::forward_rows(int R, int ctx, uint32_t flags, Sink* sink, int p
   // wide64: DSGB10_HEADG (default on; 0: off) runs a wide step's head in one read of the weights (the coded-head
   // GEMM, dsk::gemv_bf16_norm_rows: the same bits as the 16-row groups below)
   static const bool headg = !getenv("DSGB10_HEADG") || atoi(getenv("DSGB10_HEADG")) != 0;
-  if (cert_cap) cert_head(R);  // stack4: a certified body of the one-session spec graph
+  auto full_head_narrow = [&]() {
+    for (int r0 = 0, hg = R > dsk::kLowRows && R <= kDecodeRows && (r16_exact() & 32) ? dsk::kLowRows : kDecodeRows; r0 < R; r0 += hg) {
+      const int m = std::min(hg, R - r0);
+      const bf16* hin = yraw + (size_t)r0 * kDim;
+      float* lo = logits + (size_t)r0 * kVocabPart;
+      if (head_coded) dsk::gemv_bf16x_norm(hin, norm_w, kNormEps, m, head, kVocabPart, kDim, lo, nullptr, chead, st);
+      else dsk::gemv_bf16_norm(hin, norm_w, kNormEps, m, head, kVocabPart, kDim, lo, nullptr, chead, st);
+    }
+  };
+  if (cert_sw_on) {
+    cudaGraph_t bg = nullptr, cap = nullptr;
+    cudaStreamCaptureStatus cs{};
+    const cudaGraphNode_t* deps = nullptr;
+    size_t nd = 0;
+    const cudaStreamCaptureMode cm = cudaStreamCaptureModeThreadLocal;
+    CUDA_CHECK(cudaStreamGetCaptureInfo(st, &cs, nullptr, &bg, &deps, nullptr, &nd));
+    std::vector<cudaGraphNode_t> hdeps(deps, deps + nd);
+    CUDA_CHECK(cudaStreamEndCapture(st, &cap));
+    cudaGraphNodeParams hp{};
+    hp.type = cudaGraphNodeTypeConditional;
+    hp.conditional.handle = cert_sw;
+    hp.conditional.type = cudaGraphCondTypeSwitch;
+    hp.conditional.size = 2;
+    cudaGraphNode_t hnode = nullptr;
+    CUDA_CHECK(cudaGraphAddNode(&hnode, bg, hdeps.data(), nullptr, hdeps.size(), &hp));
+    CUDA_CHECK(cudaStreamBeginCaptureToGraph(st, hp.conditional.phGraph_out[0], nullptr, nullptr, 0, cm));
+    full_head_narrow();
+    CUDA_CHECK(cudaStreamEndCapture(st, &cap));
+    CUDA_CHECK(cudaStreamBeginCaptureToGraph(st, hp.conditional.phGraph_out[1], nullptr, nullptr, 0, cm));
+    cert_head(R);
+    CUDA_CHECK(cudaStreamEndCapture(st, &cap));
+    CUDA_CHECK(cudaStreamBeginCaptureToGraph(st, bg, &hnode, nullptr, 1, cm));
+  } else if (cert_cap) cert_head(R);  // stack4: a certified body of the one-session spec graph
   else if (R > kDecodeRows && headg) {
     static const bool headpre = getenv("DSGB10_HEADG") && atoi(getenv("DSGB10_HEADG")) >= 2;
     // hfin [rows][kDim] is otherwise only the dumps' final_hidden
     dsk::gemv_bf16_norm_rows(yraw, norm_w, kNormEps, R, head, head_coded, kVocabPart, kDim, logits, chead, st,
                              headpre && !dumps ? hfin : nullptr);
-  } else
-  for (int r0 = 0, hg = R > dsk::kLowRows && R <= kDecodeRows && (r16_exact() & 32) ? dsk::kLowRows : kDecodeRows; r0 < R; r0 += hg) {  // wide64: the head GEMVs in groups of kDecodeRows rows (exact: of 8)
-    const int m = std::min(hg, R - r0);
-    const bf16* hin = yraw + (size_t)r0 * kDim;
-    float* lo = logits + (size_t)r0 * kVocabPart;
-    if (head_coded) dsk::gemv_bf16x_norm(hin, norm_w, kNormEps, m, head, kVocabPart, kDim, lo, nullptr, chead, st);
-    else dsk::gemv_bf16_norm(hin, norm_w, kNormEps, m, head, kVocabPart, kDim, lo, nullptr, chead, st);
+  } else {
+    full_head_narrow();
   }
   if (flags & kFlagLogits) {
     comm::allgather(ch, logits, lgath, (size_t)R * kVocabPart * 4, st);

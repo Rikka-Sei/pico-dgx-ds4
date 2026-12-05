@@ -145,7 +145,7 @@ void gemv_bf16x(const __nv_bfloat16* x, int M, const uint8_t* X, int N, int K, f
                 cudaStream_t st);
 void gemv_bf16x_norm(const __nv_bfloat16* x, const __nv_bfloat16* norm_w, float eps, int M, const uint8_t* X, int N, int K,
                      float* yf, __nv_bfloat16* yb, GemvCfg cfg, cudaStream_t st);
-// stack4 (the certified head): gemv_bf16x_norm (mt 2, M <= 8, fp32 out) for the CTAs (cfg.wn * 16 output rows each) whose
+// stack4 (the certified head): gemv_bf16x_norm (mt 2, M <= 16, fp32 out) for the CTAs (cfg.wn * 16 output rows each) whose
 // byte of mask is non-zero: those outputs are gemv_bf16x_norm's bits; the other CTAs touch nothing.
 void gemv_bf16x_norm_masked(const __nv_bfloat16* x, const __nv_bfloat16* norm_w, float eps, int M, const uint8_t* X, int N,
                             int K, float* yf, GemvCfg cfg, const uint8_t* mask, cudaStream_t st);
@@ -180,6 +180,19 @@ void gemv_fp8w_f32(const __nv_bfloat16* x, int M, const uint8_t* W, const uint8_
 // 4, K a multiple of 128 * wk. Each output is gemv_fp8w_f32's with the same wk on the same weight values.
 void gemv_fp4w_f32(const __nv_bfloat16* x, int M, const uint8_t* W, const uint8_t* S, int N, int K, float* yf,
                    GemvCfg cfg, cudaStream_t st);
+// DSpark MXFP4 dense blocks (--draft-blocks4 / DSGB10_DRAFT_BLOCKS4):
+// 1) gemv_fp4x / gemv_fp4x_multi: e4m3 activations (xq, xs) against MXFP4 weights W [N/8][K/64][32 lanes][8 B]
+//    (lane (g, t): row g's 8 e2m1 nibbles at off = 16(t&1) + 8(t>>1) for blocks 2p and 2p+1), S [N/8][K/64][8 rows][2]
+//    (ue8m0 bytes). M <= 16, bf16 out, gemv_fp8's split-K tree.
+void gemv_fp4x_multi(const uint8_t* xq, const uint8_t* xs, int M, const Fp8Seg* segs, int nseg, int K, GemvCfg cfg,
+                     cudaStream_t st);
+void gemv_fp4x(const uint8_t* xq, const uint8_t* xs, int M, const uint8_t* W, const uint8_t* S, int N, int K,
+               __nv_bfloat16* y, GemvCfg cfg, cudaStream_t st);
+// 2) gemv_fp4w_woa: block-diagonal bf16 input x [M][(N/group_rows)*K] against MXFP4 weights in gemv_fp4w_f32's
+//    layout ([N/8][K/128][8 rows][4][16 B], S [N/8][K/128][8 rows][4], scales <= 128), widened to bf16 in registers,
+//    with optional fused act_quant (q, qs); M <= 16, bit-identical to gemv_woa on the same MXFP4 values.
+void gemv_fp4w_woa(const __nv_bfloat16* x, int M, const uint8_t* W, const uint8_t* S, int N, int K, int group_rows,
+                   __nv_bfloat16* y, GemvCfg cfg, cudaStream_t st, uint8_t* q = nullptr, uint8_t* qs = nullptr);
 
 // ---- norm_router.cu
 // y = bf16(w * (x * rsqrt(mean(x^2) + eps))), fp32 math, rows of D (multiple of 256, <= 8192);

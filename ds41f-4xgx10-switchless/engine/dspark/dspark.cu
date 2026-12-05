@@ -870,6 +870,116 @@ void markov_fp8(const uint8_t* markov_head, uint8_t* q, uint8_t* s, cudaStream_t
   launch(markov_fp8_kernel, dim3(kVocabRank / 32 * (kMarkov / 32) / 8), dim3(256), 0, st, false, markov_head, q, s);
 }
 
+namespace {
+
+__device__ __forceinline__ void pick_fp4_group(float v, int e8, int max_e, bool mse, int& e4_out, uint32_t& c_out) {
+  const float amax = attn::warp_max(fabsf(v));
+  if (amax == 0.0f) {
+    e4_out = min(max(e8, 1), max_e);
+    c_out = 0u;
+    return;
+  }
+  const float g_base = attn::fp4_e8m0_scale(amax);
+  const int de_base = (int)(__float_as_uint(g_base) >> 23) - 127;
+  if (!mse) {
+    const int ec = min(max(e8 + de_base, 1), max_e);
+    const float gc = __uint_as_float((uint32_t)(ec - e8 + 127) << 23);
+    e4_out = ec;
+    c_out = attn::fp4_code(v, gc);
+    return;
+  }
+  float best_err = INFINITY;
+  int best_e = min(max(e8 + de_base, 1), max_e);
+  uint32_t best_c = 0u;
+#pragma unroll
+  for (int d = -2; d <= 1; ++d) {
+    const int ec = min(max(e8 + de_base + d, 1), max_e);
+    const int rel = ec - e8 + 127;
+    if (rel < 1 || rel > 254) continue;
+    const float gc = __uint_as_float((uint32_t)rel << 23);
+    const uint32_t cc = attn::fp4_code(v, gc);
+    const float diff = __fsub_rn(v, __fmul_rn(attn::e2m1_to_f(cc), gc));
+    const float err = attn::warp_sum(__fmul_rn(diff, diff));
+    if (err < best_err) best_err = err, best_e = ec, best_c = cc;
+  }
+  e4_out = best_e;
+  c_out = best_c;
+}
+
+__global__ void __launch_bounds__(256) fp4_tiles_x_kernel(const uint8_t* w8, const uint8_t* s8, uint8_t* q4, uint8_t* s4,
+                                                          int N, int K, bool l1, bool mse) {
+  const int blk = (blockIdx.x * 256 + threadIdx.x) >> 5, lane = threadIdx.x & 31;
+  if (blk >= (N / 32) * (K / 32)) return;
+  const int n0 = blk / (K / 32) * 32, kb = blk % (K / 32), k = kb * 32 + lane;
+  const int e8 = s8[blk];
+  const int P = K / 64, p = kb >> 1, h = kb & 1;
+  const int t = (((lane >> 3) & 1) << 1) | ((lane >> 4) & 1);
+  const int bidx = (lane & 7) >> 1;
+  for (int i = 0; i < 32; ++i) {
+    const int n = n0 + i;
+    const size_t off = l1 ? ((size_t)(n / 8) * P + p) * 512 + (n & 7) * 64 + (k & 63) : (size_t)n * K + k;
+    const float v = attn::e4m3_to_f(w8[off]);
+    int e4 = 127;
+    uint32_t c = 0u;
+    pick_fp4_group(v, e8, 254, mse, e4, c);
+    const uint32_t c1 = __shfl_down_sync(0xffffffffu, c, 1);
+    const size_t tile = (size_t)(n / 8) * P + p;
+    const int klane = 4 * (n & 7) + t;
+    if (!(lane & 1)) q4[tile * 256 + 8 * klane + 4 * h + bidx] = (uint8_t)(c | (c1 << 4));
+    if (lane == 0) s4[tile * 16 + 2 * (n & 7) + h] = (uint8_t)e4;
+  }
+}
+
+__global__ void __launch_bounds__(256) fp4_tiles_w_kernel(const uint8_t* w8, const uint8_t* s8, uint8_t* q4, uint8_t* s4,
+                                                          int N, int K, bool l1, bool mse, unsigned* bad) {
+  const int blk = (blockIdx.x * 256 + threadIdx.x) >> 5, lane = threadIdx.x & 31;
+  if (blk >= (N / 32) * (K / 32)) return;
+  const int n0 = blk / (K / 32) * 32, kb = blk % (K / 32), k = kb * 32 + lane, kk = k & 127;
+  const int e8 = s8[blk];
+  for (int i = 0; i < 32; ++i) {
+    const int n = n0 + i;
+    const size_t off = l1 ? ((size_t)(n / 8) * (K / 64) + (k / 64)) * 512 + (n & 7) * 64 + (k & 63) : (size_t)n * K + k;
+    const float v = attn::e4m3_to_f(w8[off]);
+    const float amax = attn::warp_max(fabsf(v));
+    if (lane == 0 && amax > 0.0f) {
+      const float g_need = attn::fp4_e8m0_scale(amax);
+      const int e_need = e8 + (int)(__float_as_uint(g_need) >> 23) - 127;
+      if (e_need < 1 || e_need > 128) atomicAdd(bad, 1u);
+    }
+    int e4 = 127;
+    uint32_t c = 0u;
+    pick_fp4_group(v, e8, 128, mse, e4, c);
+    const uint32_t c1 = __shfl_down_sync(0xffffffffu, c, 1);
+    const size_t tile = (size_t)(n / 8) * (K / 128) + (k / 128);
+    if (!(lane & 1)) q4[tile * 512 + (n & 7) * 64 + (kk % 64) / 16 * 16 + (kk / 64) * 8 + (kk % 16) / 2] = (uint8_t)(c | (c1 << 4));
+    if (lane == 0) s4[tile * 32 + (n & 7) * 4 + (kk / 32)] = (uint8_t)e4;
+  }
+}
+
+}  // namespace
+
+void fp4_tiles_x(const uint8_t* w8, const uint8_t* s8, uint8_t* q4, uint8_t* s4, int N, int K, bool l1, bool mse,
+                 cudaStream_t st) {
+  if (N % 32 || K % 64) die("dspark::fp4_tiles_x: %d x %d", N, K);
+  const int nblk = (N / 32) * (K / 32);
+  launch(fp4_tiles_x_kernel, dim3((nblk + 7) / 8), dim3(256), 0, st, false, w8, s8, q4, s4, N, K, l1, mse);
+}
+
+void fp4_tiles_w(const uint8_t* w8, const uint8_t* s8, uint8_t* q4, uint8_t* s4, int N, int K, bool l1, bool mse,
+                 cudaStream_t st) {
+  if (N % 32 || K % 128) die("dspark::fp4_tiles_w: %d x %d", N, K);
+  unsigned* bad = nullptr;
+  CUDA_CHECK(cudaMalloc(&bad, 4));
+  CUDA_CHECK(cudaMemsetAsync(bad, 0, 4, st));
+  const int nblk = (N / 32) * (K / 32);
+  launch(fp4_tiles_w_kernel, dim3((nblk + 7) / 8), dim3(256), 0, st, false, w8, s8, q4, s4, N, K, l1, mse, bad);
+  unsigned h = 0;
+  CUDA_CHECK(cudaMemcpyAsync(&h, bad, 4, cudaMemcpyDeviceToHost, st));
+  CUDA_CHECK(cudaStreamSynchronize(st));
+  CUDA_CHECK(cudaFree(bad));
+  if (h) die("dspark::fp4_tiles_w: %u groups need ue8m0 scale outside 1..128", h);
+}
+
 // ---- EXPERIMENT, measurement only: the draft pass study's rounded weights ---------------------------------------
 
 namespace {
@@ -1086,7 +1196,10 @@ void Draft::accept(const uint16_t* mh, const int* count, const int* pos0, cudaSt
   tap(taps.main_hidden, mh, (size_t)kMaxAcc * kMainK * 2, s);
   launch(accept_prep_kernel, dim3(kMainK / 256, kMaxAcc), dim3(256), 0, s, true, mh, count, pos0, row0, b.hq, b.hs,
          start_out ? start_out : b.start);
-  dsk::gemv_fp8(b.hq, b.hs, kMaxAcc, w_.main_proj, w_.main_proj_s, kDim / kRanks, kMainK, bf(b.mp_r), c8, s);
+  if (w_.main_proj4)
+    dsk::gemv_fp4x(b.hq, b.hs, kMaxAcc, w_.main_proj4, w_.main_proj4_s, kDim / kRanks, kMainK, bf(b.mp_r), c8, s);
+  else
+    dsk::gemv_fp8(b.hq, b.hs, kMaxAcc, w_.main_proj, w_.main_proj_s, kDim / kRanks, kMainK, bf(b.mp_r), c8, s);
   const GatherSeg g{b.mp_r, 1280 * 2, b.mp, kDim * 2, 1280 * 2, kMaxAcc};
   comm_->all_gather(&g, 1, s);  // COLLECTIVE: all-gather of main_proj's outputs
   dsk::Fp8Seg seg[kBlocks];
@@ -1139,8 +1252,10 @@ void Draft::draft(const int* token, cudaStream_t s, const int* slot, int rows) {
   const size_t rows_bytes = (size_t)nd * kDim * 2;
   // the pass's prefetch sites (Comm::prefetch; nothing unless DSGB10_L2PF names "d:" budgets)
   auto pf_attn = [&](int site, const BlockW& w) {  // a block's attention weights, in the order it reads them
-    const void* const p[4] = {w.wq_a, w.wkv, w.wq_b, w.wo_a};
-    const size_t n[4] = {(size_t)320 * kDim, (size_t)128 * kDim, (size_t)8192 * kQLora, (size_t)2048 * 4096};
+    const void* const p[4] = {w.wq_a, w.wkv, w.wq_b4 ? w.wq_b4 : w.wq_b, w.wo_a4 ? w.wo_a4 : w.wo_a};
+    const size_t n[4] = {(size_t)320 * kDim, (size_t)128 * kDim,
+                         w.wq_b4 ? (size_t)8192 * kQLora / 2 : (size_t)8192 * kQLora,
+                         w.wo_a4 ? (size_t)2048 * 4096 / 2 : (size_t)2048 * 4096};
     comm_->prefetch(site, p, n, 4, s);
   };
   pf_attn(0, w_.b[0]);
@@ -1164,13 +1279,22 @@ void Draft::draft(const int* token, cudaStream_t s, const int* slot, int rows) {
     a.pos = b.pos, a.table = table_, a.qa = b.qa, a.q_norm = w.q_norm, a.qq = b.qq, a.qs = b.qs;
     a.kv_pre = b.kvp, a.kv_norm = w.kv_norm, a.win = win(i, slot);
     attn::decode_prep(a, nd, true, s);
-    dsk::gemv_fp8(b.qq, b.qs, nd, w.wq_b, w.wq_b_s, 8192, kQLora, bf(b.qb), cqb, s);
+    if (w.wq_b4)
+      dsk::gemv_fp4x(b.qq, b.qs, nd, w.wq_b4, w.wq_b4_s, 8192, kQLora, bf(b.qb), cqb, s);
+    else
+      dsk::gemv_fp8(b.qq, b.qs, nd, w.wq_b, w.wq_b_s, 8192, kQLora, bf(b.qb), cqb, s);
     tap(taps.q_pre[i], b.qb, (size_t)nd * 8192 * 2, s);
     attn::sparse_attn(b.qb, b.pos, {b.lo, b.hi}, nd, table_, win(i, slot), attn::Compressed{}, nullptr, 0, w.sink,
                       b.o, kSplits, {b.so, b.sml, kSplits}, s, true);
     tap(taps.attn_o[i], b.o, (size_t)nd * 8192 * 2, s);
-    dsk::gemv_woa(bf(b.o), nd, w.wo_a, w.wo_a_s, 2048, 4096, 1024, nullptr, cw, false, s, b.oq, b.os);
-    dsk::gemv_fp8(b.oq, b.os, nd, w.wo_b, w.wo_b_s, kDim, 2048, bf(b.part), cob, s);
+    if (w.wo_a4)
+      dsk::gemv_fp4w_woa(bf(b.o), nd, w.wo_a4, w.wo_a4_s, 2048, 4096, 1024, nullptr, cw, s, b.oq, b.os);
+    else
+      dsk::gemv_woa(bf(b.o), nd, w.wo_a, w.wo_a_s, 2048, 4096, 1024, nullptr, cw, false, s, b.oq, b.os);
+    if (w.wo_b4)
+      dsk::gemv_fp4x(b.oq, b.os, nd, w.wo_b4, w.wo_b4_s, kDim, 2048, bf(b.part), cob, s);
+    else
+      dsk::gemv_fp8(b.oq, b.os, nd, w.wo_b, w.wo_b_s, kDim, 2048, bf(b.part), cob, s);
     {  // draft-pass prefetch site 1: the router rows and the shared expert, under the all-reduce and the FFN's mHC front
       const void* const p[4] = {w.gate_all, w.moe.sh_w1, w.moe.sh_w3, w.moe.sh_w2};
       const size_t n[4] = {w.gate_all ? (size_t)kExperts * kDim * 2 : 0, (size_t)576 * kDim, (size_t)576 * kDim,
@@ -1365,7 +1489,7 @@ void Draft::draft_batch(const BatchPass& p, cudaStream_t s) {
   const int ndb = draft_rows_batch();
   const int R = ndb * p.n;
   // draft()'s configs: the same k order, split-K slices and folds per output
-  dsk::GemvCfg c8k{1, 1, 8}, cqb{2, 1, 8}, cob{2, 1, 16}, cw{1, 4, 4}, cg{1, 1, 8}, ch{2, 1, 16}, ch8{2, 1, 8};
+  dsk::GemvCfg c8k{1, 1, 8}, cqb{2, 1, 8}, cob{2, 1, 16}, cw{1, 4, 4}, cg{1, 1, 8};
   c8k.tiled = cqb.tiled = cob.tiled = true;
   dsk::MoeCfg mc{};
   mc.down = 4;
@@ -1384,11 +1508,20 @@ void Draft::draft_batch(const BatchPass& p, cudaStream_t s) {
     a.pos = b.bpos, a.table = table_, a.qa = b.bqa, a.q_norm = w.q_norm, a.qq = b.bqq, a.qs = b.bqs;
     a.kv_pre = b.bkvp, a.kv_norm = w.kv_norm, a.win = win(i, p.slot);
     attn::decode_prep(a, R, true, s);
-    dsk::gemv_fp8(b.bqq, b.bqs, R, w.wq_b, w.wq_b_s, 8192, kQLora, bf(b.bqb), cqb, s);
+    if (w.wq_b4)
+      dsk::gemv_fp4x(b.bqq, b.bqs, R, w.wq_b4, w.wq_b4_s, 8192, kQLora, bf(b.bqb), cqb, s);
+    else
+      dsk::gemv_fp8(b.bqq, b.bqs, R, w.wq_b, w.wq_b_s, 8192, kQLora, bf(b.bqb), cqb, s);
     attn::sparse_attn(b.bqb, b.bpos, {b.blo, b.bhi}, R, table_, win(i, p.slot), attn::Compressed{}, nullptr, 0, w.sink,
                       b.bo, kSplits, {b.bso, b.bsml, kSplits}, s, true);
-    dsk::gemv_woa(bf(b.bo), R, w.wo_a, w.wo_a_s, 2048, 4096, 1024, nullptr, cw, false, s, b.boq, b.bos);
-    dsk::gemv_fp8(b.boq, b.bos, R, w.wo_b, w.wo_b_s, kDim, 2048, bf(b.bpart), cob, s);
+    if (w.wo_a4)
+      dsk::gemv_fp4w_woa(bf(b.bo), R, w.wo_a4, w.wo_a4_s, 2048, 4096, 1024, nullptr, cw, s, b.boq, b.bos);
+    else
+      dsk::gemv_woa(bf(b.bo), R, w.wo_a, w.wo_a_s, 2048, 4096, 1024, nullptr, cw, false, s, b.boq, b.bos);
+    if (w.wo_b4)
+      dsk::gemv_fp4x(b.boq, b.bos, R, w.wo_b4, w.wo_b4_s, kDim, 2048, bf(b.bpart), cob, s);
+    else
+      dsk::gemv_fp8(b.boq, b.bos, R, w.wo_b, w.wo_b_s, kDim, 2048, bf(b.bpart), cob, s);
     comm_->all_reduce(b.bpart, false, b.bsub, (size_t)R * kDim, s);  // COLLECTIVE: all-reduce of wo_b's partial
     attn::hc_post(b.bsub, b.bxa, b.bpost, b.bcomb, R, b.bxb, s, true);
     // ---- FFN sublayer: 128 experts, top-3 per row, and the shared expert
