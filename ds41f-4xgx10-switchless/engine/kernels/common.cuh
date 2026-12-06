@@ -291,13 +291,53 @@ __device__ __forceinline__ uint4 rmsnorm8(const uint4& xv, const uint4& wv, floa
   return make_uint4(o[0], o[1], o[2], o[3]);
 }
 
+__device__ __forceinline__ void router_finalize(const int (&ids)[kTopK], const float (&scs)[kTopK], float route_scale,
+                                                int kmax, float mass, int renorm, bool zdup, int& id_out, float& w_out) {
+  static_assert(kTopK == 6, "summation order is written out for top-6");
+  const int lane = threadIdx.x & 31;
+  const float sum = (((scs[0] + scs[4]) + scs[2]) + ((scs[1] + scs[5]) + scs[3])) + 1e-20f;
+  id_out = 0, w_out = 0.f;
+  if ((kmax <= 0 || kmax >= kTopK) && !(mass > 0.f && mass < 1.f)) {
+#pragma unroll
+    for (int k = 0; k < kTopK; ++k)
+      if (lane == k) id_out = ids[k], w_out = scs[k] / sum * route_scale;
+    return;
+  }
+  const int km = (kmax > 0 && kmax < kTopK) ? kmax : kTopK;
+  int keep = 1;
+  float cum = scs[0] / sum;
+#pragma unroll
+  for (int k = 1; k < kTopK; ++k) {
+    if (k < km && (!(mass > 0.f && mass < 1.f) || cum < mass)) {
+      keep = k + 1;
+      cum += scs[k] / sum;
+    }
+  }
+  float denom = sum;
+  if (renorm) {
+    float psum = 0.f;
+#pragma unroll
+    for (int k = 0; k < kTopK; ++k)
+      if (k < keep) psum += scs[k];
+    denom = psum + 1e-20f;
+  }
+#pragma unroll
+  for (int k = 0; k < kTopK; ++k) {
+    if (lane == k) {
+      if (k < keep) id_out = ids[k], w_out = scs[k] / denom * route_scale;
+      else id_out = zdup ? ids[0] : -1, w_out = 0.f;
+    }
+  }
+}
+
 // The router's selection for one row, by one warp: scores sqrt(softplus(l)) (torch's softplus:
 // l > 20 ? l : log1p(exp(l))), top-6 of scores + bias in descending order (ties: lower id), weights
 // = scores / (sum + 1e-20) * route_scale. Results in lanes 0..5 (id, weight); E <= 512. The logits
 // come from an earlier kernel and are read through L2. Every load goes out before any math: one
 // round trip, not one per group of 32 experts (that was 10 us of moe_up's start at one row).
 __device__ __forceinline__ void router_row(const float* logits, const float* bias, int E, float route_scale, int& id_out,
-                                           float& w_out) {
+                                           float& w_out, int kmax = 6, float mass = 2.f, int renorm = 1,
+                                           bool zdup = false) {
   constexpr int kPer = 16;
   const int lane = threadIdx.x & 31;
   float sc[kPer], key[kPer];
@@ -337,14 +377,7 @@ __device__ __forceinline__ void router_row(const float* logits, const float* bia
       if (lane + 32 * j == be) s = sc[j], key[j] = -INFINITY;
     picked[k] = __shfl_sync(0xffffffffu, s, be & 31);
   }
-  // torch's order for this 6-value sum (4 threads at stride 4, then a shuffle tree with offsets
-  // 2, 1), found with tests/probe_router_sum.py: it reproduces all reference weights
-  static_assert(kTopK == 6, "summation order is written out for top-6");
-  const float sum = (((picked[0] + picked[4]) + picked[2]) + ((picked[1] + picked[5]) + picked[3])) + 1e-20f;
-  id_out = 0, w_out = 0.f;
-#pragma unroll
-  for (int k = 0; k < kTopK; ++k)
-    if (lane == k) id_out = ids[k], w_out = picked[k] / sum * route_scale;
+  router_finalize(ids, picked, route_scale, kmax, mass, renorm, zdup, id_out, w_out);
 }
 
 // night T3 (EXPERIMENT, lossy, off unless DSGB10_OEA is set): batch-aware expert re-routing (OEA-style). The row's
@@ -352,7 +385,8 @@ __device__ __forceinline__ void router_row(const float* logits, const float* bia
 // row's top-k0), taken in the row's own rank order among its top-kp by the biased key; slots not filled that way
 // keep the row's natural picks in rank order. The weights: router_row's formula over the chosen scores. One warp.
 __device__ __forceinline__ void router_row_oea(const float* logits, const float* bias, int E, float route_scale,
-                                               const uint32_t* cmask, int k0, int kp, int& id_out, float& w_out) {
+                                               const uint32_t* cmask, int k0, int kp, int& id_out, float& w_out,
+                                               int kmax = 6, float mass = 2.f, int renorm = 1, bool zdup = false) {
   constexpr int kPer = 16, kMaxP = 16;
   const int lane = threadIdx.x & 31;
   float sc[kPer], key[kPer];
@@ -403,11 +437,7 @@ __device__ __forceinline__ void router_row_oea(const float* logits, const float*
   }
   for (int k = k0; k < kp && n < kTopK; ++k)
     if (!(used >> k & 1u)) cid[n] = ids[k], cs[n] = scs[k], ++n;
-  const float sum = (((cs[0] + cs[4]) + cs[2]) + ((cs[1] + cs[5]) + cs[3])) + 1e-20f;
-  id_out = 0, w_out = 0.f;
-#pragma unroll
-  for (int k = 0; k < kTopK; ++k)
-    if (lane == k) id_out = cid[k], w_out = cs[k] / sum * route_scale;
+  router_finalize(cid, cs, route_scale, kmax, mass, renorm, zdup, id_out, w_out);
 }
 
 }  // namespace dsk

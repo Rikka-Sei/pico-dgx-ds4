@@ -26,6 +26,9 @@ target_link_libraries(test_acomb dsk_kernels)
 add_executable(test_wide128 tests/test_wide128.cu)
 target_link_libraries(test_wide128 dsk_kernels)
 
+add_executable(test_moe_prune tests/test_moe_prune.cu)
+target_link_libraries(test_moe_prune dsk_kernels)
+
 add_executable(bench_kernels tests/bench_kernels.cu)
 target_link_libraries(bench_kernels dsk_kernels)
 

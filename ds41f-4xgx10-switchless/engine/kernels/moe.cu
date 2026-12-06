@@ -67,6 +67,7 @@ struct Params {
   const int* oea_sess = nullptr;
   const int* oea_rows = nullptr;
   int oea_row0 = 0;
+  MoePrune prune{};
   // NVFP4 dynamically quantized input activations (produced by fp8_to_nvfp4 into workspace)
   uint8_t *xq4 = nullptr, *xs4 = nullptr;
   float* xgs = nullptr;
@@ -113,12 +114,16 @@ __device__ void build_union(Union<RB>& U, const Params& a, int M) {
     for (int r = tid >> 5; r < M; r += blockDim.x >> 5) {
       int id;
       float w;
-      if (oea) router_row_oea(a.logits + (size_t)r * a.E, a.bias, a.E, a.route_scale, U.cmask, a.oea_k0, a.oea_kp, id, w);
-      else router_row(a.logits + (size_t)r * a.E, a.bias, a.E, a.route_scale, id, w);
+      if (oea)
+        router_row_oea(a.logits + (size_t)r * a.E, a.bias, a.E, a.route_scale, U.cmask, a.oea_k0, a.oea_kp, id, w,
+                       a.prune.kmax, a.prune.mass, a.prune.renorm, false);
+      else
+        router_row(a.logits + (size_t)r * a.E, a.bias, a.E, a.route_scale, id, w, a.prune.kmax, a.prune.mass,
+                   a.prune.renorm, false);
       if ((tid & 31) < kTopK) U.sel_id[r * kTopK + (tid & 31)] = id, U.sel_w[r * kTopK + (tid & 31)] = w;
     }
   __syncthreads();
-  int id = 0;
+  int id = -1;
   float w = 0.f;
   if (tid < ne) {
     if (a.logits) {
@@ -127,7 +132,7 @@ __device__ void build_union(Union<RB>& U, const Params& a, int M) {
       id = __ldcg(a.idx + tid);
       w = __ldcg(a.wts + tid);
     }
-    atomicOr(&U.mask[id >> 5], 1u << (id & 31));
+    if (id >= 0) atomicOr(&U.mask[id >> 5], 1u << (id & 31));
   }
   __syncthreads();
   if (tid < 32) {
@@ -141,7 +146,7 @@ __device__ void build_union(Union<RB>& U, const Params& a, int M) {
     if (tid == 31) U.n = incl;
   }
   __syncthreads();
-  if (tid < ne) {
+  if (tid < ne && id >= 0) {
     int r = U.pre[id >> 5] + __popc(U.mask[id >> 5] & ((1u << (id & 31)) - 1));
     int m = tid / kTopK;
     U.id[r] = id;
@@ -1253,7 +1258,7 @@ __device__ void build_union_w(UnionW& U, const Params& a, int M) {
   for (int i = tid; i < ne; i += nt) {
     const int id = __ldcg(a.idx + i);
     U.w[i] = __ldcg(a.wts + i);
-    atomicOr(&U.mask[id >> 5], 1u << (id & 31));
+    if (id >= 0) atomicOr(&U.mask[id >> 5], 1u << (id & 31));
   }
   __syncthreads();
   if (tid < 32) {
@@ -1269,6 +1274,7 @@ __device__ void build_union_w(UnionW& U, const Params& a, int M) {
   __syncthreads();
   for (int i = tid; i < ne; i += nt) {
     const int id = __ldcg(a.idx + i);
+    if (id < 0) continue;
     const int r = U.pre[id >> 5] + __popc(U.mask[id >> 5] & ((1u << (id & 31)) - 1));
     const int m = i / kTopK;
     U.id[r] = id;
@@ -1282,6 +1288,7 @@ __device__ void build_union_w(UnionW& U, const Params& a, int M) {
   __syncthreads();
   for (int i = tid; i < ne; i += nt) {
     const int id = __ldcg(a.idx + i);
+    if (id < 0) continue;
     const int r = U.pre[id >> 5] + __popc(U.mask[id >> 5] & ((1u << (id & 31)) - 1));
     const int m = i / kTopK;
     const int below = m < 32 ? __popc(U.rlo[r] & ((1u << m) - 1)) : __popc(U.rlo[r]) + __popc(U.rhi[r] & ((1u << (m - 32)) - 1));
@@ -3090,7 +3097,7 @@ void moe_rows(const uint8_t* xq, const uint8_t* xs, int M, const int* idx, const
 
 void moe_routed(const uint8_t* xq, const uint8_t* xs, int M, const float* logits, const float* bias, int E,
                 float route_scale, const MoeWeights& w, void* ws, float* y, MoeCfg cfg, cudaStream_t st, int* idx_out,
-                float* wts_out, const int* oea_sess, const int* oea_rows, int oea_row0) {
+                float* wts_out, const int* oea_sess, const int* oea_rows, int oea_row0, MoePrune prune) {
   if (M < 1 || M > kMaxRows || E < kTopK || E > 32 * kMaskWords) die("moe_routed: M=%d E=%d", M, E);
   if (!idx_out != !wts_out) die("moe_routed: idx_out and wts_out go together");
   uint8_t* hq = static_cast<uint8_t*>(ws);
@@ -3116,6 +3123,7 @@ void moe_routed(const uint8_t* xq, const uint8_t* xs, int M, const float* logits
   }();
   p.oea_k0 = oea[0], p.oea_kp = oea[1], p.oea_min = oea[2];
   p.oea_sess = oea_sess, p.oea_rows = oea_rows, p.oea_row0 = oea_row0;
+  p.prune = prune;
   run_moe(p, cfg, st);
 }
 

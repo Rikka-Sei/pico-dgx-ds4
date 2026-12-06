@@ -983,6 +983,31 @@ void Model::Impl::ffn(int L, int R, bool dumps, Sink* sink, int pos0) {
   }
   if (!wide && gate_sep == 1 && R >= gate_sep_lo && R <= gate_sep_hi) k_gate_sep<<<R, 128, 0, st>>>(gl, nullptr);  // WOA
   if (route_shift) route_rotate<<<R, 128, 0, st>>>(gl, route_shift, route_group);  // bench only
+  struct MP {
+    int kmax = 6;
+    float mass = 2.f;
+    int lmin = 0, lmax = kLayers - 1, renorm = 1;
+    bool on = false;
+  };
+  static const MP mprune = [this] {
+    MP c;
+    if (const char* e = getenv("DSGB10_MOE_PRUNE")) {
+      if (*e) {
+        int n = std::sscanf(e, "%d,%f,%d,%d,%d", &c.kmax, &c.mass, &c.lmin, &c.lmax, &c.renorm);
+        if (n < 2 || c.kmax < 1 || c.kmax > kTopK || !(c.mass > 0.f) || c.lmin < 0 || c.lmax >= kLayers || c.lmin > c.lmax)
+          die("DSGB10_MOE_PRUNE=%s: expected Kmax,mass[,lmin,lmax[,renorm]]", e);
+        c.on = (c.kmax < kTopK) || (c.mass < 1.f);
+        if (c.on && rank == 0)
+          std::fprintf(stderr, "model: DSGB10_MOE_PRUNE=%s (lossy decode router pruning: kmax=%d, mass=%.3f, layers=%d..%d, renorm=%d)\n",
+                       e, c.kmax, c.mass, c.lmin, c.lmax, c.renorm);
+      }
+    }
+    return c;
+  }();
+  auto layer_prune = [&](bool zdup) -> dsk::MoePrune {
+    if (!mprune.on || L < mprune.lmin || L > mprune.lmax) return {};
+    return {mprune.kmax, mprune.mass, mprune.renorm, zdup};
+  };
   if ((wx & 72) == 72) {  // exact wide: the decode MoE's sums over the whole step's union, every expert read once
     static const std::pair<int, int> oea = [] {  // the wide step's re-routing (lossy), as the plain wide body below
       int k0 = 0, kp = 0, mr = 0;
@@ -992,9 +1017,9 @@ void Model::Impl::ffn(int L, int R, bool dumps, Sink* sink, int pos0) {
     }();
     if (oea.first > 0)
       dsk::router_topk_oea(gl, w.gate_bias, R, kExperts, ridx, rwts, kRouteScale, oea.first, oea.second, st, osess,
-                           &in_d->rows);
+                           &in_d->rows, layer_prune(false));
     else
-      dsk::router_topk(gl, w.gate_bias, R, kExperts, ridx, rwts, kRouteScale, st);
+      dsk::router_topk(gl, w.gate_bias, R, kExperts, ridx, rwts, kRouteScale, st, layer_prune(false));
     dsk::moe_rows(yq, ys, R, ridx, rwts, w.moe, moe_pws, ymoe, st, wide_gq());
   } else if ((wx | lx) & 8) {  // exact: the decode MoE (its own top-6) in groups of 16 (wide) or 8 rows: each group reads its experts
     const int kDecodeRows = wide ? model::kDecodeRows : dsk::kLowRows;  // the group
@@ -1004,7 +1029,7 @@ void Model::Impl::ffn(int L, int R, bool dumps, Sink* sink, int pos0) {
       mc.down = m == 1 ? 2 : 4;
       dsk::moe_routed(yq + (size_t)r0 * kDim, ys + (size_t)r0 * (kDim / 32), m, gl + (size_t)r0 * kExperts, w.gate_bias, kExperts,
                       kRouteScale, w.moe, moe_ws, ymoe + (size_t)r0 * kDim, mc, st, ridx + (size_t)r0 * kTopK,
-                      rwts + (size_t)r0 * kTopK, osess, &in_d->rows, r0);
+                      rwts + (size_t)r0 * kTopK, osess, &in_d->rows, r0, layer_prune(false));
     }
   } else if (wide) {
     // wide64: DSGB10_WIDE_OEA=K0,KP (default: DSGB10_OEA's K0,KP when that is set) re-routes the wide step's rows
@@ -1017,9 +1042,9 @@ void Model::Impl::ffn(int L, int R, bool dumps, Sink* sink, int pos0) {
     }();
     if (oea.first > 0)
       dsk::router_topk_oea(gl, w.gate_bias, R, kExperts, ridx, rwts, kRouteScale, oea.first, oea.second, st, osess,
-                           &in_d->rows);
+                           &in_d->rows, layer_prune(true));
     else
-      dsk::router_topk(gl, w.gate_bias, R, kExperts, ridx, rwts, kRouteScale, st);
+      dsk::router_topk(gl, w.gate_bias, R, kExperts, ridx, rwts, kRouteScale, st, layer_prune(true));
     if (wide_sh()) {  // bucketing + routed up, the shared expert's join, then down (+ combine)
       dsk::MoePCfg mc;
       mc.phases = 1 | 4;
@@ -1034,7 +1059,7 @@ void Model::Impl::ffn(int L, int R, bool dumps, Sink* sink, int pos0) {
     dsk::MoeCfg mc{};
     mc.down = R == 1 ? 2 : 4;
     dsk::moe_routed(yq, ys, R, gl, w.gate_bias, kExperts, kRouteScale, w.moe, moe_ws, ymoe, mc, st, ridx, rwts, osess,
-                    &in_d->rows);
+                    &in_d->rows, 0, layer_prune(false));
   }
   if (route_ring) k_route_copy<<<1, 128, 0, st>>>(ridx, in_d, L, route_ring);
   l2pf(1, L + 1, R);
