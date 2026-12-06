@@ -139,7 +139,7 @@ __global__ void __launch_bounds__(kThreads) k_sample(comm::DevChannel ch, const 
 #define ROW_PARAMS                                                                                          \
   const StepSamp sp = in->samp[min(max(b < R ? in->sess[b] : 0, 0), kMaxSess - 1)]; /* row b's session's */ \
   const float T = sp.temperature;                                                                           \
-  const bool greedy = !(T > 0.f);                                                                           \
+  const bool greedy = !(T >= 1e-4f);                                                                        \
   const float invT = greedy ? 1.f : 1.f / T;                                                                \
   const int top_k = sp.top_k > 0 ? (sp.top_k & (kSampGumbel - 1)) : 0; /* couple: the bit is not a top-k */ \
   const bool gum = !greedy && sp.top_k > 0 && (sp.top_k & kSampGumbel) != 0;                                \
@@ -384,6 +384,7 @@ __global__ void __launch_bounds__(kThreads) k_sample(comm::DevChannel ch, const 
           if (d != tok) tok = d, val = D, lp = D * invT - logZ;
         }
       }
+      if (tok < 0 || tok >= kVocab) tok = 0;
       o.row[b] = SampleRow{tok, lp, val, fl};
       fb[b] = tok;
       for (int i = 0; i < n_top; ++i) {

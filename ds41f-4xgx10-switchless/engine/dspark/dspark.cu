@@ -280,7 +280,7 @@ __global__ void __launch_bounds__(256) markov_kernel(int j, const int* ids, cons
   int id = vbase + row;
   if (nz) {  // couple: a sampled entry on the Gumbel path picks by its own noise (the lanes that reach the reduction)
     const NoiseSamp sp = nz[en];
-    if (sp.temperature > 0.f && sp.top_k > 0 && (sp.top_k & kNoiseGumbel) && (lane & 3) == 0)
+    if (sp.temperature >= 1e-4f && sp.top_k > 0 && (sp.top_k & kNoiseGumbel) && (lane & 3) == 0)
       v = v * (ctd.inv[j] / sp.temperature) + nz_gumbel(sp.seed, start[en] + 1 + j, id);
   }
 #pragma unroll
@@ -319,6 +319,7 @@ __global__ void __launch_bounds__(256) markov_kernel(int j, const int* ids, cons
   if (threadIdx.x == 0) {
     for (int i = 1; i < 8; ++i)
       if (better(red[i].v, red[i].id, b.v, b.id)) b = red[i];
+    if (b.id < 0 || b.id >= kVocab) b.id = vbase;
     cand[j * cs + q] = b;
     *counter = 0;
   }

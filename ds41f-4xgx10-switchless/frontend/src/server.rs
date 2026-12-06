@@ -573,9 +573,11 @@ pub fn prepare(cfg: &ServerConfig, req: &Value) -> Result<Prepared, String> {
     if !(0.0..=100.0).contains(&temperature) || !(0.0..=1.0).contains(&top_p) {
         return Err("temperature must be >= 0 and top_p in [0, 1]".into());
     }
-    if top_p == 0.0 {
+    if top_p == 0.0 || temperature < 1e-4 {
         temperature = 0.0;
-        top_p = 1.0;
+        if top_p == 0.0 {
+            top_p = 1.0;
+        }
     }
     let top_k = fnum("top_k")?.map_or(0, |k| if k > 0.0 { k as u32 } else { 0 });
     let seed = r.get("seed").filter(|v| !v.is_null()).map(|v| num_i64(v).map(|s| s as u64).ok_or("seed must be an integer")).transpose()?;
@@ -585,11 +587,17 @@ pub fn prepare(cfg: &ServerConfig, req: &Value) -> Result<Prepared, String> {
         Some(Value::Array(a)) => a.iter().map(|s| s.as_str().map(str::to_string).ok_or("stop must be strings")).collect::<Result<_, _>>()?,
         _ => return Err("stop must be a string or a list of strings".into()),
     };
+    if stops.len() > 32 || stops.iter().any(|s| s.len() > 4096) {
+        return Err("at most 32 stop strings (up to 4096 bytes each)".into());
+    }
     let stop_ids: Vec<u32> = match r.get("stop_token_ids") {
         Some(Value::Array(a)) => a.iter().filter_map(|v| num_i64(v).map(|x| x as u32)).collect(),
         _ => Vec::new(),
     };
     let ignore_eos = truthy(r.get("ignore_eos"));
+    if stop_ids.len() + usize::from(!ignore_eos) > 32 {
+        return Err("at most 32 stop_token_ids (including EOS)".into());
+    }
     let stream = truthy(r.get("stream"));
     let include_usage = truthy(r.get("stream_options").and_then(|s| s.get("include_usage")));
     let logprobs = truthy(r.get("logprobs"));
@@ -853,10 +861,29 @@ impl Gen {
 impl Drop for Gen {
     fn drop(&mut self) {
         if !self.done {
-            // The client went away mid-request. A cancelled session keeps what it processed, of
-            // which what we received is a prefix: still good for the conversation's next turn.
             self.app.engine.cancel(self.req_id);
-            self.app.sessions.lock().unwrap().finish(self.session_id, &self.prompt_text, &self.prompt_ids, &self.ids, &self.app.tok);
+            if self.first_token.is_some() {
+                // Prefill completed and at least one token arrived: keep the processed prefix.
+                self.app.sessions.lock().unwrap().finish(self.session_id, &self.prompt_text, &self.prompt_ids, &self.ids, &self.app.tok);
+            } else {
+                // Cancelled before prefill finished: engine state is unknown or never created.
+                self.app.sessions.lock().unwrap().abandon(self.session_id);
+                self.app.engine.release(self.session_id);
+            }
+        }
+    }
+}
+
+struct PlanGuard {
+    app: Arc<App>,
+    session_id: Option<u64>,
+    in_place: bool,
+}
+
+impl Drop for PlanGuard {
+    fn drop(&mut self) {
+        if let Some(sid) = self.session_id.take() {
+            self.app.sessions.lock().unwrap().rollback_plan(sid, self.in_place);
         }
     }
 }
@@ -869,7 +896,7 @@ async fn start(app: &Arc<App>, p: &Prepared, pass: Pass) -> Result<Gen, ApiError
     if !p.images.is_empty() {
         return start_images(app, p, pass, info).await;
     }
-    let (plan, released, prediction) = {
+    let (plan, mut plan_guard, prediction) = {
         let app2 = app.clone();
         let text = p.prompt.clone();
         let parts = p.prediction.clone();
@@ -886,19 +913,22 @@ async fn start(app: &Arc<App>, p: &Prepared, pass: Pass) -> Result<Gen, ApiError
                 pred.extend(app2.tok.encode_parallel(part, app2.cfg.tokenize_threads));
             }
             pred.truncate(app2.cfg.prediction_max);
-            let mut t = app2.sessions.lock().unwrap();
-            let (plan, released) = t.plan(&text, &app2.tok, app2.cfg.tokenize_threads);
-            (plan, released, pred)
+            let (plan, released) = {
+                let mut t = app2.sessions.lock().unwrap();
+                t.plan(&text, &app2.tok, app2.cfg.tokenize_threads)
+            };
+            for s in released {
+                app2.engine.release(s);
+            }
+            let in_place = plan.matched == plan.session_id;
+            let guard = PlanGuard { app: app2, session_id: Some(plan.session_id), in_place };
+            (plan, guard, pred)
         })
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "server_error".into(), e.to_string()))?
     };
-    for s in released {
-        app.engine.release(s);
-    }
     let ctx = info.max_context as usize;
     if plan.ids.len() >= ctx {
-        app.sessions.lock().unwrap().abandon(plan.session_id);
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
             "invalid_request_error".into(),
@@ -932,11 +962,9 @@ async fn start(app: &Arc<App>, p: &Prepared, pass: Pass) -> Result<Gen, ApiError
     };
     let (req_id, rx) = match app.engine.submit(submit) {
         Ok(x) => x,
-        Err(e) => {
-            app.sessions.lock().unwrap().abandon(plan.session_id);
-            return Err(unavailable(e));
-        }
+        Err(e) => return Err(unavailable(e)),
     };
+    plan_guard.session_id = None; // Gen now owns session_id cleanup on Drop
     // where it starts (counts only); rank 0's "serve: req N restart:" line says what the engine found
     eprintln!("req {req_id} plan: {}", plan.describe(p.prompt.len()));
     Ok(Gen {
@@ -1171,9 +1199,13 @@ fn stream(app: Arc<App>, p: Prepared, req: Value, pass: Option<Pass>) -> Respons
                 }
             }
         };
-        let mut gen = match start(&app, &p, pass).await {
-            Ok(g) => g,
-            Err(e) => return last(e).await,
+        let mut gen = tokio::select! {
+            biased;
+            _ = tx.closed() => return,
+            r = start(&app, &p, pass) => match r {
+                Ok(g) => g,
+                Err(e) => return last(e).await,
+            },
         };
         dump(&app, &req, &p, &gen);
         let id = format!("chatcmpl-{}", app.random_hex(24));
@@ -1189,7 +1221,11 @@ fn stream(app: Arc<App>, p: Prepared, req: Value, pass: Option<Pass>) -> Respons
         }
         let mut out = Vec::new();
         loop {
-            let end = gen.next(&mut out).await;
+            let end = tokio::select! {
+                biased;
+                _ = tx.closed() => return, // client gone during prefill or buffered tool call; dropping gen cancels immediately
+                r = gen.next(&mut out) => r,
+            };
             for d in out.drain(..) {
                 let delta = match d {
                     Delta::Reasoning(s) => json!({"reasoning_content": s}),
@@ -1830,5 +1866,137 @@ pub(crate) mod tests {
         assert_eq!(post_status(4096, 1 << 20).await, 413);
         // the limit follows the setting
         assert_eq!(post_status(2 << 20, 1 << 20).await, 200);
+    }
+
+    fn tiny_tok() -> Arc<Tokenizer> {
+        let b2u = crate::tokenizer::bytes_to_unicode();
+        let mut vocab = serde_json::Map::new();
+        for (b, c) in b2u.iter().enumerate() {
+            vocab.insert(c.to_string(), json!(b as u32));
+        }
+        let j = json!({
+            "added_tokens": [],
+            "model": { "type": "BPE", "vocab": vocab, "merges": [] }
+        });
+        Arc::new(Tokenizer::from_json(&j.to_string()).unwrap())
+    }
+
+    #[test]
+    fn tiny_positive_temperature_collapses_to_greedy() {
+        let mut r = request();
+        r["temperature"] = json!(1e-38);
+        let p = prepare(&cfg(), &r).unwrap();
+        assert_eq!(p.temperature, 0.0, "sub-1e-4 temperature must collapse to 0.0 so 1/T never overflows");
+    }
+
+    #[test]
+    fn stop_token_ids_and_stops_over_limit_are_rejected() {
+        let mut r = request();
+        r["stop_token_ids"] = json!((0..32).collect::<Vec<i32>>()); // +1 eos_id => 33 > kMaxStop (32)
+        assert!(prepare(&cfg(), &r).is_err(), "32 stop_token_ids + eos exceeds engine kMaxStop=32");
+
+        let mut r2 = request();
+        r2["stop"] = json!((0..33).map(|i| format!("stop_{i}")).collect::<Vec<String>>());
+        assert!(prepare(&cfg(), &r2).is_err(), "more than 32 stop strings must be rejected with 400");
+    }
+
+    #[tokio::test]
+    async fn aborted_start_does_not_leak_busy_session() {
+        use crate::protocol::{Frame, HelloEngine, VERSION};
+        use tokio::io::AsyncWriteExt;
+        let sock = std::env::temp_dir().join(format!("dsfront-abort-start-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&sock);
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let srv = tokio::spawn(async move {
+            if let Ok((mut s, _)) = listener.accept().await {
+                let hello = HelloEngine { version: VERSION, max_context: 131072, vocab_size: 256, eos_id: 1, max_sessions: 48, name: "test".into() };
+                let _ = s.write_all(&Frame::HelloEngine(hello).encode()).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+        let mut c = cfg();
+        c.prediction = true;
+        let engine = EngineClient::start(sock.clone());
+        assert!(engine.wait_connected(Duration::from_secs(2)).await.is_some());
+        let app = App::new(c, tiny_tok(), engine);
+        let mut r = request();
+        r["prediction"] = json!({"type": "content", "content": "abcdefgh ".repeat(200_000)});
+        let p = prepare(&app.cfg, &r).unwrap();
+        let pass = app.gate.enter(&app.engine).await.unwrap();
+        {
+            let mut fut = Box::pin(start(&app, &p, pass));
+            // Poll once so spawn_blocking is dispatched, then drop the future (simulating client disconnect).
+            let _ = tokio::time::timeout(Duration::from_millis(1), &mut fut).await;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        srv.abort();
+        let _ = std::fs::remove_file(&sock);
+        assert_eq!(app.sessions.lock().unwrap().len(), 0, "dropped start() must not leak a busy session in SessionTable");
+    }
+
+    #[tokio::test]
+    async fn sse_stream_cancels_engine_and_drops_phantom_when_client_disconnects_during_prefill() {
+        use crate::protocol::{read_frame, Frame, HelloEngine, VERSION};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let sock = std::env::temp_dir().join(format!("dsfront-sse-cancel-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&sock);
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let (sub_tx, sub_rx) = tokio::sync::oneshot::channel::<u64>();
+        let (can_tx, can_rx) = tokio::sync::oneshot::channel::<u64>();
+        let eng_task = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (mut rd, mut wr) = stream.into_split();
+            let hello = HelloEngine { version: VERSION, max_context: 131072, vocab_size: 256, eos_id: 1, max_sessions: 48, name: "test".into() };
+            wr.write_all(&Frame::HelloEngine(hello).encode()).await.unwrap();
+            let mut sub_tx = Some(sub_tx);
+            while let Ok(Some((ty, p))) = read_frame(&mut rd).await {
+                if let Ok(frame) = Frame::decode(ty, &p, |_| 0) {
+                    match frame {
+                        Frame::Submit(s) => {
+                            if let Some(tx) = sub_tx.take() {
+                                let _ = tx.send(s.req_id);
+                            }
+                        }
+                        Frame::Cancel { req_id } => {
+                            let _ = can_tx.send(req_id);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        });
+        let engine = EngineClient::start(sock.clone());
+        assert!(engine.wait_connected(Duration::from_secs(2)).await.is_some());
+        let app = App::new(cfg(), tiny_tok(), engine);
+        let http_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = http_listener.local_addr().unwrap();
+        let app_srv = app.clone();
+        let http_task = tokio::spawn(async move { axum::serve(http_listener, router(app_srv)).await.unwrap() });
+
+        let body = serde_json::to_vec(&json!({
+            "messages": [{"role": "user", "content": "hello world"}],
+            "stream": true
+        })).unwrap();
+        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let req_str = format!(
+            "POST /v1/chat/completions HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+            body.len()
+        );
+        client.write_all(req_str.as_bytes()).await.unwrap();
+        client.write_all(&body).await.unwrap();
+        let req_id = tokio::time::timeout(Duration::from_secs(2), sub_rx).await.unwrap().unwrap();
+        // Read initial SSE role chunk, then disconnect during silent prefill
+        let mut buf = [0u8; 512];
+        let _ = tokio::time::timeout(Duration::from_secs(1), client.read(&mut buf)).await.unwrap();
+        drop(client);
+
+        let cancelled = tokio::time::timeout(Duration::from_millis(400), can_rx).await;
+        http_task.abort();
+        eng_task.abort();
+        let _ = std::fs::remove_file(&sock);
+        assert_eq!(cancelled.expect("engine must receive Cancel promptly when SSE client disconnects during prefill").unwrap(), req_id);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(app.sessions.lock().unwrap().len(), 0, "cancelled pre-prefill request must not record a phantom session");
     }
 }

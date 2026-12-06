@@ -361,6 +361,18 @@ impl SessionTable {
         self.sessions.remove(&session_id);
     }
 
+    /// Roll back `plan()` when the request was dropped before reaching `engine.submit()`:
+    /// an existing in-place session becomes idle again; a newly created empty entry is removed.
+    pub fn rollback_plan(&mut self, session_id: u64, in_place: bool) {
+        if in_place {
+            if let Some(s) = self.sessions.get_mut(&session_id) {
+                s.busy = false;
+            }
+        } else {
+            self.sessions.remove(&session_id);
+        }
+    }
+
     /// Drop least recently used idle sessions over the limits; returns their ids.
     fn evict(&mut self, keep: u64) -> Vec<u64> {
         let mut out = Vec::new();
