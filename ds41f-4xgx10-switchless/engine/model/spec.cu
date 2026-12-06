@@ -1099,6 +1099,7 @@ cudaGraphExec_t Model::Impl::spec_graph(int ctx) {
   CUDA_CHECK(cudaStreamEndCapture(st, &cap));
   cudaGraphExec_t e;
   CUDA_CHECK(cudaGraphInstantiate(&e, g, cudaGraphInstantiateFlagUseNodePriority));
+  CUDA_CHECK(cudaGraphUpload(e, st));
   CUDA_CHECK(cudaGraphDestroy(g));
   sp.graphs.emplace(ctx, e);
   CUDA_CHECK(cudaMemGetInfo(&free1, &total));
@@ -1383,6 +1384,7 @@ cudaGraphExec_t Model::Impl::spec_batch_graph(int ctx, bool cg) {
     cudaGetLastError();
     CUDA_CHECK(ie);
   }
+  CUDA_CHECK(cudaGraphUpload(e, st));
   CUDA_CHECK(cudaGraphDestroy(g));
   gmap.emplace(ctx, e);
   if (cg) sp.cnodes = nodes;
@@ -1430,6 +1432,7 @@ void Model::Impl::spec_graphs() {
                   (double)(clock() - t2) / CLOCKS_PER_SEC, ((double)free2 - (double)free3) / 1073741824.0);
   }
   spec->quiet = false;
+  CUDA_CHECK(cudaStreamSynchronize(st));
   if (rank == 0)
     std::printf("spec: %zu batch step graph%s of up to %d entries (%zu nodes in its bodies) in %.1f s (CPU), %.2f GiB "
                 "of device memory\n", spec->bgraphs.size(), spec->bgraphs.size() == 1 ? "" : "s", spec->bents,

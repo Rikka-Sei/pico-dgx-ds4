@@ -20,10 +20,23 @@ void pin_self(int cpu);
 // Aborts the process when a step hangs (a collective waiting on a dead peer spins forever).
 struct Watchdog {
   std::atomic<double> started{0};
+  std::atomic<const char*> phase{"idle"};
   std::atomic<bool> stop{false};
   std::thread th;
   Watchdog(int timeout_s, comm::Ring& ring);
   ~Watchdog();
+};
+
+struct WdGuard {
+  Watchdog& w;
+  WdGuard(Watchdog& w_, const char* p) : w(w_) {
+    w.phase = p;
+    w.started = now_s();
+  }
+  ~WdGuard() {
+    w.started = 0;
+    w.phase = "idle";
+  }
 };
 
 // A session's state operation (model.h state_*), applied by every rank in order.

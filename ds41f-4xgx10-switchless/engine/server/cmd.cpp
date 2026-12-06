@@ -63,7 +63,9 @@ Watchdog::Watchdog(int timeout_s, comm::Ring& ring) {
       std::this_thread::sleep_for(std::chrono::milliseconds(500));
       const double t = started;
       if (t > 0 && now_s() - t > timeout_s) {
-        std::fprintf(stderr, "watchdog: step running for %d s, aborting\n%s\n", timeout_s, ring.describe().c_str());
+        const char* ph = phase.load();
+        std::fprintf(stderr, "watchdog: phase '%s' running for %d s, aborting\n%s\n", ph ? ph : "?", timeout_s,
+                     ring.describe().c_str());
         std::fflush(stderr);
         _exit(3);
       }
@@ -245,17 +247,28 @@ DecodeEnd spec_loop(model::Model& m, const Cmd& c, Watchdog& wd, const OnSample&
   }
   std::vector<int32_t> slog_in{c.tokens[0]};
   if (slog) std::fprintf(slog, "{\"req\":1,\"pos0\":%d,\"max_new\":%d,\"temp\":%.3f,\"n_top\":%d}\n", c.pos0, c.max_new, c.sp.temperature, c.sp.n_top);
-  const uint64_t first = m.launch_spec(1, c.pos0, c.tokens, c.sp, cfg);
+  const uint64_t first = [&] {
+    WdGuard wg(wd, "spec_launch_first");
+    return m.launch_spec(1, c.pos0, c.tokens, c.sp, cfg);
+  }();
   int launched = 1, prev_rows = 1;
   const bool sw_on = cs && CopyKnobs::get().sw;  // copy drafts
   bool sw_wait = false;
-  if (c.ahead && c.pos0 + 1 <= feed) verify(c.pos0 + 1 + kD), ++launched;
+  if (c.ahead && c.pos0 + 1 <= feed) {
+    WdGuard wg(wd, "spec_launch_ahead");
+    verify(c.pos0 + 1 + kD), ++launched;
+  }
   for (int i = 0;; ++i) {
+    wd.phase = "spec_wait";
     wd.started = now_s();
     const model::SampleOut& o = m.wait(first + i);
     wd.started = 0;
+    wd.phase = "idle";
     g_t_wait.push_back(now_s());
-    if (i + 1 < launched) m.engram_late(o.next_pos0, o.next_rows, o.next_tok);  // step i + 1's rows
+    if (i + 1 < launched) {
+      WdGuard wg(wd, "spec_engram_late");
+      m.engram_late(o.next_pos0, o.next_rows, o.next_tok);  // step i + 1's rows
+    }
     if (mhf) {  // stack4: the step's rows of main_hidden
       const int32_t hd[4] = {i, o.pos0, o.step_rows, o.rows};
       std::fwrite(hd, 4, 4, mhf);
@@ -339,19 +352,25 @@ DecodeEnd spec_loop(model::Model& m, const Cmd& c, Watchdog& wd, const OnSample&
     bool next_ran = false;
     // (copy drafts: not at a change of step kind: the other loop's first row is that token)
     if (stop && i + 1 == launched && H > F && H <= feed && !(sw_on && e.why == kEndSwitch)) {  // the step that feeds the last token
+      WdGuard wg(wd, "spec_stop_verify");
       verify(H), ++launched;
       m.engram_late(o.next_pos0, o.next_rows, o.next_tok);
     }
     if (stop && i + 1 < launched) {  // the queued step still runs
+      wd.phase = "spec_stop_wait";
       wd.started = now_s();
       const model::SampleOut& q = m.wait(first + i + 1);
       wd.started = 0;
+      wd.phase = "idle";
       e.written = std::max(e.written, q.pos0 + std::max(q.step_rows, q.rows + kD));
       next_ran = true;
     }
     const int kv_end = H <= F || next_ran ? H + 1 : F + 1;  // positions [pos0, kv_end) hold the history's KV
     for (; next_snap <= kv_end; next_snap += c.snap_every)  // window snapshots (the ring holds s - 128 .. s - 1)
-      if (c.handle >= 0 && next_snap > c.pos0 && next_snap >= 128) m.state_snap(c.handle, next_snap);
+      if (c.handle >= 0 && next_snap > c.pos0 && next_snap >= 128) {
+        WdGuard wg(wd, "spec_state_snap");
+        m.state_snap(c.handle, next_snap);
+      }
     if (stop) {
       if (slog) std::fflush(slog);
       if (mhf) std::fflush(mhf);
@@ -368,12 +387,15 @@ DecodeEnd spec_loop(model::Model& m, const Cmd& c, Watchdog& wd, const OnSample&
       return e;
     }
     if (i + 1 == launched) {  // not queued ahead: the rows are known now
+      WdGuard wg(wd, "spec_launch_sync");
       verify(o.next_pos0 + o.next_rows - 1), ++launched;
       m.engram_late(o.next_pos0, o.next_rows, o.next_tok);
     }
     // the step after it starts at most at next_pos0 + next_rows (every draft accepted)
-    if (c.ahead && !sw_wait && launched == i + 2 && o.next_pos0 + o.next_rows <= feed)
+    if (c.ahead && !sw_wait && launched == i + 2 && o.next_pos0 + o.next_rows <= feed) {
+      WdGuard wg(wd, "spec_launch_next");
       verify(o.next_pos0 + o.next_rows + kD), ++launched;
+    }
     g_t_launch.push_back(now_s());
   }
 }
@@ -918,8 +940,14 @@ std::vector<DecodeEnd> spec_batch_loop(model::Model& m, const Cmd& c, const std:
   bool any_live = false;
   for (int k = 0; k < n; ++k) any_live |= live[k] != 0;
   if (any_live) {
-    launch(true, false);
-    if (c.ahead && fits()) launch(false, true);
+    {
+      WdGuard wg(wd, "sbatch_init_given");
+      launch(true, false);
+    }
+    if (c.ahead && fits()) {
+      WdGuard wg(wd, "sbatch_init_ahead");
+      launch(false, true);
+    }
   }
   uint64_t prev_id = 0;
   int prev_R = 0;
@@ -927,16 +955,21 @@ std::vector<DecodeEnd> spec_batch_loop(model::Model& m, const Cmd& c, const std:
   for (int i = 0; !q.empty(); ++i) {
     const Step s = q.front();
     q.pop_front();
+    wd.phase = "sbatch_wait";
     wd.started = now_s();
     const model::SampleOut& o = m.wait(s.id);
     wd.started = 0;
+    wd.phase = "idle";
     g_t_wait.push_back(now_s());
     for (int k = 0; k < n; ++k) {  // each entry's next rows, the device's choice
       if (!s.on[k]) continue;
       nx[k].rows = o.next_srows[k], nx[k].pos0 = o.next_spos0[k];
       std::copy(o.next_stok[k], o.next_stok[k] + model::ops::kSessTok, nx[k].tok);
     }
-    if (!q.empty() && q.front().late) late_rows(q.front());  // the step queued ahead: its rows are known now
+    if (!q.empty() && q.front().late) {
+      WdGuard wg(wd, "sbatch_late_rows");
+      late_rows(q.front());  // the step queued ahead: its rows are known now
+    }
     g_t_late.push_back(now_s());
     if (i > 4)  // the step before (done; past the graphs' captures): its GPU time by its rows
       stats.gpu_ms[std::min(prev_R, model::kMaxRows)] += m.gpu_ms(prev_id), ++stats.gpu_n[std::min(prev_R, model::kMaxRows)];
@@ -1044,7 +1077,10 @@ std::vector<DecodeEnd> spec_batch_loop(model::Model& m, const Cmd& c, const std:
       launch(false, false);
       late_rows(q.back());
     }
-    if (c.ahead && !sw_exit && q.size() == 1 && fits()) launch(false, true);
+    if (c.ahead && !sw_exit && q.size() == 1 && fits()) {
+      WdGuard wg(wd, "sbatch_launch_ahead");
+      launch(false, true);
+    }
     g_t_launch.push_back(now_s());
   }
   m.use_slot(slot0);
@@ -1068,12 +1104,17 @@ void follow(model::Model& m, comm::Ring& ring, Watchdog& wd, int rank) {
       CUDA_CHECK(cudaProfilerStart());
       prof = true;
     }
-    apply_ops(m, c);         // first, whatever the command
+    {
+      WdGuard wg(wd, "follow_apply_ops");
+      apply_ops(m, c);         // first, whatever the command
+    }
     (void)m.state_evicted();  // rank 0's server keeps track of the sessions
     if (c.op == kCmdStep) {
+      wd.phase = "follow_step";
       wd.started = now_s();
       m.step(to_ctl(c), sampled, nullptr);
       wd.started = 0;
+      wd.phase = "idle";
     } else if (c.op == kCmdDecode) {
       decode_loop(m, c, wd, nullptr);
     } else if (c.op == kCmdBatch || c.op == kCmdSpecBatch) {
@@ -1087,6 +1128,7 @@ void follow(model::Model& m, comm::Ring& ring, Watchdog& wd, int rank) {
       bcast_tf(ring, c, e, t, rank);
       batch_tf_loop(m, c, e, t, wd, nullptr);
     } else if (c.op == kCmdTokens) {
+      WdGuard wg(wd, "follow_tokens");
       std::vector<int32_t> t(c.n);
       bcast_payload(ring, t.data(), t.size() * 4, rank);
       if (c.delta) {  // copy drafts (DSGB10_COPY_DELTA): this rank's history below pos0 is rank 0's, or the matchers part
@@ -1112,15 +1154,19 @@ void follow(model::Model& m, comm::Ring& ring, Watchdog& wd, int rank) {
         m.set_images(c.n, lh.data(), lh.data() + c.n, img.data());
       }
     } else if (c.op == kCmdPrefill) {
+      wd.phase = "follow_prefill";
       wd.started = now_s();
       const uint64_t n = run_prefill(m, c);
       if (n != ~0ull) m.wait(n);
       m.drain();
       wd.started = 0;
+      wd.phase = "idle";
     } else if (c.op == kCmdRows) {
+      wd.phase = "follow_rows";
       wd.started = now_s();
       m.wait(run_rows(m, c));
       wd.started = 0;
+      wd.phase = "idle";
     } else if (c.op != kCmdState) {
       die("rank %d: unknown command %d", rank, c.op);
     }

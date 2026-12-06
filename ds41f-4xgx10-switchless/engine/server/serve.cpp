@@ -1141,19 +1141,22 @@ class Server {
         CUDA_CHECK(cudaProfilerStart());
         g_prof = true;
       }
-      m_.mark(0);
-      issue(c);
-      m_.mark(1);
-      std::vector<int32_t> t(prompt.begin() + c.pos0, prompt.end());
-      for (const fe::ImageSpan& sp : f.rq.spans)  // vision: image positions are dead to Engram (-1)
-        for (int k = std::max<int>(sp.start, c.pos0); k < (int)(sp.start + sp.rows); ++k) t[k - c.pos0] = -1;
-      bcast_payload(ring_, t.data(), t.size() * 4, 0);
-      m_.set_tokens(c.pos0, c.n, t.data());
-      if (copy_on) {  // the request's prediction, to every rank (none: the slot's earlier one is dropped)
-        if (c.n_pred > 0) bcast_payload(ring_, f.rq.pred.data(), f.rq.pred.size() * 4, 0);
-        set_prediction(s, f.rq.pred.data(), c.n_pred);
+      {
+        WdGuard wg(wd_, "serve_kCmdTokens");
+        m_.mark(0);
+        issue(c);
+        m_.mark(1);
+        std::vector<int32_t> t(prompt.begin() + c.pos0, prompt.end());
+        for (const fe::ImageSpan& sp : f.rq.spans)  // vision: image positions are dead to Engram (-1)
+          for (int k = std::max<int>(sp.start, c.pos0); k < (int)(sp.start + sp.rows); ++k) t[k - c.pos0] = -1;
+        bcast_payload(ring_, t.data(), t.size() * 4, 0);
+        m_.set_tokens(c.pos0, c.n, t.data());
+        if (copy_on) {  // the request's prediction, to every rank (none: the slot's earlier one is dropped)
+          if (c.n_pred > 0) bcast_payload(ring_, f.rq.pred.data(), f.rq.pred.size() * 4, 0);
+          set_prediction(s, f.rq.pred.data(), c.n_pred);
+        }
+        if (!f.rq.spans.empty()) images(f.rq);
       }
-      if (!f.rq.spans.empty()) images(f.rq);
       tu.ops_ms = 1e3 * (now_s() - (resume ? t0 : f.t_start));
     }
     // ---- prefill [q, n): chunks of prefill_rows; a short remainder as one step
@@ -1177,6 +1180,7 @@ class Server {
       for (int sn = (pos / o_.snap_every + 1) * o_.snap_every; sn <= pos + R; sn += o_.snap_every)
         if (sn >= 128 && c.n_snaps < kMaxSnaps && (!o_.snap_thin || keep_snap(sn, n, o_.snap_every)))
           c.snaps[c.n_snaps++] = sn;  // none that the prompt's end would thin at once
+      wd_.phase = "serve_prefill_chunk";
       wd_.started = now_s();
       bool img = false;  // vision: rows of an image span take the chunk path (the step path has no injection)
       for (const fe::ImageSpan& sp : f.rq.spans) img = img || (int)(sp.start + sp.rows) > pos;
@@ -1210,6 +1214,7 @@ class Server {
         S->w = std::max(S->w, pos + R);
       }
       wd_.started = 0;
+      wd_.phase = "idle";
       S->hist.insert(S->hist.end(), prompt.begin() + pos, prompt.begin() + pos + R);
       pos += R;
     }
@@ -1227,9 +1232,11 @@ class Server {
     else f.t_first = t_first;
     if (ced && !cancelled) S->dec_lo = n - kReplay;
     auto drain = [&] {
+      wd_.phase = "serve_prefill_drain";
       wd_.started = now_s();
       m_.drain();
       wd_.started = 0;
+      wd_.phase = "idle";
     };
     if (cancelled || Io::cancelled(f.rq)) {
       drain();
@@ -1247,6 +1254,7 @@ class Server {
     // the window snapshot at the prompt's end (a first run's): a later request that keeps the prompt but
     // not what was generated after it (an agent dropping the reasoning, say) restarts there
     if (!resume && n >= 128 && n % o_.snap_every != 0 && n != S->pe_snap) {
+      WdGuard wg(wd_, "serve_kCmdState_snap");
       Cmd c{};
       c.op = kCmdState;
       c.slot = s;
@@ -1402,7 +1410,10 @@ class Server {
     std::copy(o_.spec_row_ms, o_.spec_row_ms + model::ops::kDrafts + 1, c.spec_row_ms);
     c.spec_tok = f.spec_tok, c.spec_ms = f.spec_ms;  // the drafts' rate goes on from the last run
     const double t_dec = now_s();
-    issue(c);
+    {
+      WdGuard wg(wd_, "serve_decode_one_issue");
+      issue(c);
+    }
     std::vector<int32_t> samples;
     bool ctl = false, cancel = false, pause = false;
     const DecodeEnd e = decode_loop(m_, c, wd_, [&](int, const model::SampleOut& o, int row) {
@@ -1478,8 +1489,11 @@ class Server {
       std::copy(o_.spec_row_ms, o_.spec_row_ms + model::ops::kDrafts + 1, c.spec_row_ms);
     }
     const double t_dec = now_s();
-    issue(c);
-    bcast_payload(ring_, e.data(), e.size() * sizeof(BatchEntry), 0);
+    {
+      WdGuard wg(wd_, "serve_decode_batch_issue");
+      issue(c);
+      bcast_payload(ring_, e.data(), e.size() * sizeof(BatchEntry), 0);
+    }
     uint64_t ctl = 0;
     uint32_t pause = 0;
     std::vector<std::vector<int32_t>> samples(n);
