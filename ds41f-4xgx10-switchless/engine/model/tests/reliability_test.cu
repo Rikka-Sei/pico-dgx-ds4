@@ -12,6 +12,7 @@
 #include "kernels/common.cuh"
 #include "model/config.h"
 #include "model/ops.h"
+#include "server/prefix.h"
 
 namespace {
 
@@ -216,6 +217,20 @@ void test_sampler_and_router() {
 int main() {
   test_flag_dma_layout();
   test_sampler_and_router();
+  {
+    // Two prompts with identical 129264 token IDs across [10, 14) and text up to 50,
+    // but different image content hashes: span_lcp must stop at 10, NOT reuse [10, 50)!
+    std::vector<fe::ImageSpan> a{{10, 4, 0x1111ull}}, b{{10, 4, 0x2222ull}};
+    const int p_diff = srv::span_lcp(50, a, b);
+    check(p_diff == 10, "span_lcp stops before an image span whose content hash differs");
+
+    // Matching image span [10, 14), followed by a second image span [30, 38) where token_lcp=34 lands mid-span:
+    // span_lcp must preserve [10, 14) and clamp mid-span 34 back to 30.
+    std::vector<fe::ImageSpan> c1{{10, 4, 0x1111ull}, {30, 8, 0x9999ull}};
+    const int p_same = srv::span_lcp(50, c1, c1);
+    const int p_mid = srv::span_lcp(34, c1, c1);
+    check(p_same == 50 && p_mid == 30, "span_lcp keeps matching image spans and never splits a span mid-way");
+  }
   std::printf("reliability_test: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }

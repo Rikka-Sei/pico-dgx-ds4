@@ -78,6 +78,7 @@
 #include "model/nvtx.h"
 #include "common/frontend_protocol.h"
 #include "common/keepfile.h"
+#include "server/prefix.h"
 
 namespace srv {
 namespace {
@@ -386,6 +387,7 @@ struct Session {
   // WARM (DSGB10_REUSE_EXACT): positions [0, pf) of the history hold what the prefill path computed (a cold
   // prefill's bits); from pf on they are the decode step's (generated tokens, a step of prompt rows)
   int pf = 0;
+  std::vector<fe::ImageSpan> spans;  // vision: image spans inside hist, for hash-verified prefix reuse
 };
 
 // WARM: DSGB10_REUSE_EXACT=L (default 0: as before).
@@ -668,7 +670,7 @@ class Server {
     std::vector<std::pair<uint64_t, uint64_t>> ram;  // (used, id): the sessions in device memory
     int old = 0, before = 0;
     for (auto it = sess_.begin(); it != sess_.end();) {
-      if (wall - it->second.t_used > o_.keep_age_s) {
+      if (!it->second.spans.empty() || wall - it->second.t_used > o_.keep_age_s) {
         v.push_back({kStFree, it->second.h, 0, 0});
         it = sess_.erase(it);
         ++old;
@@ -1027,7 +1029,8 @@ class Server {
     if (s < 0) s = pick_slot(keep, need);
     if (s < 0) die("serve: no slot for request %llu", (unsigned long long)h.req_id);  // admit() saw one
     const bool src_live = src && src->slot == s;
-    const int p = src ? std::min(lcp(src->hist, prompt), n - 1) : 0;
+    int p = src ? std::min(lcp(src->hist, prompt), n - 1) : 0;
+    if (src && (!src->spans.empty() || !f.rq.spans.empty())) p = span_lcp(p, src->spans, f.rq.spans);
     const Plan pl = src ? choose(*src, src_live, p, n) : Plan{};
     const int q = pl.q;
     const int lvl = reuse_exact();
@@ -1090,6 +1093,9 @@ class Server {
     S->used = ++clock_;
     S->t_used = unix_now();
     S->hist.assign(prompt.begin(), prompt.begin() + q);
+    S->spans.clear();
+    for (const fe::ImageSpan& sp : f.rq.spans)
+      if ((int)(sp.start + sp.rows) <= q) S->spans.push_back(sp);
     if (S->pe_snap > q) S->pe_snap = -1;  // dropped
     // CED: S's encoder-only snapshots up to q (a fork's are src's), where its decoder rings are valid
     if (src && src != S) S->enc_snaps = src->enc_snaps;
@@ -1101,6 +1107,8 @@ class Server {
                                         : src->dec_lo;
     const bool ced = o_.ced && n - q >= kReplay;  // else an exact continuation
     if (ced) S->dec_lo = kNever;                  // until the replay has run
+    bool need_img = false;                        // only broadcast image rows when prefill [q, n) overlaps a span
+    for (const fe::ImageSpan& sp : f.rq.spans) need_img |= (int)(sp.start + sp.rows) > q;
 
     // ---- the prompt's tokens (Engram hashes 3 positions back), with the state operations, in the slot
     {
@@ -1155,7 +1163,7 @@ class Server {
           if (c.n_pred > 0) bcast_payload(ring_, f.rq.pred.data(), f.rq.pred.size() * 4, 0);
           set_prediction(s, f.rq.pred.data(), c.n_pred);
         }
-        if (!f.rq.spans.empty()) images(f.rq);
+        if (need_img) images(f.rq);
       }
       tu.ops_ms = 1e3 * (now_s() - (resume ? t0 : f.t_start));
     }
@@ -1218,7 +1226,10 @@ class Server {
       S->hist.insert(S->hist.end(), prompt.begin() + pos, prompt.begin() + pos + R);
       pos += R;
     }
-    if (!f.rq.spans.empty()) {  // vision: the spans are for this prompt's chunks only
+    S->spans.clear();
+    for (const fe::ImageSpan& sp : f.rq.spans)
+      if ((int)(sp.start + sp.rows) <= pos) S->spans.push_back(sp);
+    if (need_img) {  // vision: the spans are for this prompt's chunks only
       Cmd c{};
       c.op = kCmdImages;
       c.n = 0;

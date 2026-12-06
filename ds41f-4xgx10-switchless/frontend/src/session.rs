@@ -397,6 +397,148 @@ impl SessionTable {
     }
 }
 
+pub type ImageSpanKey = (u32, u32, u64); // (start, rows, hash)
+
+pub struct ImagePlan {
+    pub session_id: u64,
+    pub base_session_id: u64,
+    pub reused: usize,
+    pub in_place: bool,
+}
+
+struct ImageSession {
+    ids: Vec<u32>,
+    spans: Vec<ImageSpanKey>,
+    prompt_len: usize,
+    busy: bool,
+    last_used: u64,
+}
+
+/// Separate prefix-reuse table for multimodal conversations (bit 63 set on session IDs so text
+/// `SessionTable` is never touched or polluted).
+pub struct ImageSessionTable {
+    sessions: HashMap<u64, ImageSession>,
+    next_id: u64,
+    clock: u64,
+    max_sessions: usize,
+    max_tokens: usize,
+}
+
+impl ImageSessionTable {
+    pub fn new(max_sessions: usize, max_tokens: usize) -> Self {
+        Self { sessions: HashMap::new(), next_id: 1, clock: 0, max_sessions, max_tokens }
+    }
+
+    fn new_id(&mut self) -> u64 {
+        let id = (1u64 << 63) | self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    fn span_lcp(a_ids: &[u32], a_sp: &[ImageSpanKey], b_ids: &[u32], b_sp: &[ImageSpanKey]) -> usize {
+        let mut p = a_ids.iter().zip(b_ids).take_while(|(x, y)| x == y).count();
+        let (mut i, mut j) = (0usize, 0usize);
+        while i < a_sp.len() || j < b_sp.len() {
+            let sa = a_sp.get(i).map_or(p, |s| s.0 as usize);
+            let sb = b_sp.get(j).map_or(p, |s| s.0 as usize);
+            if sa.min(sb) >= p {
+                break;
+            }
+            if a_sp.get(i) == b_sp.get(j) {
+                let (st, rows, _) = a_sp[i];
+                if (st + rows) as usize > p {
+                    p = st as usize;
+                    break;
+                }
+                i += 1;
+                j += 1;
+                continue;
+            }
+            p = p.min(sa).min(sb);
+            break;
+        }
+        p
+    }
+
+    pub fn plan(&mut self, ids: &[u32], spans: &[ImageSpanKey]) -> (ImagePlan, Vec<u64>) {
+        self.clock += 1;
+        let mut best: Option<(u64, usize)> = None;
+        for (&id, s) in &self.sessions {
+            let n = Self::span_lcp(&s.ids, &s.spans, ids, spans);
+            if n >= 16 && best.map_or(true, |(_, bn)| n > bn) {
+                best = Some((id, n));
+            }
+        }
+        let plan = match best {
+            None => ImagePlan { session_id: self.new_id(), base_session_id: 0, reused: 0, in_place: false },
+            Some((sid, shared)) => {
+                let s = &self.sessions[&sid];
+                let in_place = !s.busy && shared + 64 >= s.prompt_len;
+                if in_place {
+                    ImagePlan { session_id: sid, base_session_id: 0, reused: shared, in_place: true }
+                } else {
+                    ImagePlan { session_id: self.new_id(), base_session_id: sid, reused: shared, in_place: false }
+                }
+            }
+        };
+        let clock = self.clock;
+        let entry = self.sessions.entry(plan.session_id).or_insert_with(|| ImageSession {
+            ids: Vec::new(),
+            spans: Vec::new(),
+            prompt_len: 0,
+            busy: false,
+            last_used: clock,
+        });
+        entry.busy = true;
+        entry.last_used = clock;
+        let released = self.evict(plan.session_id);
+        (plan, released)
+    }
+
+    pub fn finish(&mut self, session_id: u64, prompt_ids: &[u32], generated: &[u32], spans: &[ImageSpanKey]) {
+        let Some(s) = self.sessions.get_mut(&session_id) else { return };
+        let mut ids = Vec::with_capacity(prompt_ids.len() + generated.len());
+        ids.extend_from_slice(prompt_ids);
+        ids.extend_from_slice(generated);
+        s.ids = ids;
+        s.spans = spans.to_vec();
+        s.prompt_len = prompt_ids.len();
+        s.busy = false;
+    }
+
+    pub fn abandon(&mut self, session_id: u64) {
+        self.sessions.remove(&session_id);
+    }
+
+    pub fn rollback_plan(&mut self, session_id: u64, in_place: bool) {
+        if in_place {
+            if let Some(s) = self.sessions.get_mut(&session_id) {
+                s.busy = false;
+            }
+        } else {
+            self.sessions.remove(&session_id);
+        }
+    }
+
+    fn evict(&mut self, keep: u64) -> Vec<u64> {
+        let mut out = Vec::new();
+        loop {
+            let total: usize = self.sessions.values().map(|s| s.ids.len()).sum();
+            if self.sessions.len() <= self.max_sessions && total <= self.max_tokens {
+                return out;
+            }
+            let victim = self.sessions.iter().filter(|(&id, s)| id != keep && !s.busy).min_by_key(|(_, s)| s.last_used).map(|(&id, _)| id);
+            match victim {
+                Some(id) => {
+                    self.sessions.remove(&id);
+                    out.push(id);
+                }
+                None => return out,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

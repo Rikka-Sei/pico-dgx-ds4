@@ -11,7 +11,7 @@ use crate::gate::{Gate, Pass, Refused, RETRY_AFTER_S};
 use crate::guard::{LoopGuard, StopMatcher, LINE_WINDOW_TOKENS};
 use crate::protocol::{DoneReason, Submit, FLAG_KEEP, FLAG_LOGPROBS, FLAG_SEED};
 use crate::pyjson::truthy;
-use crate::session::SessionTable;
+use crate::session::{ImageSessionTable, ImageSpanKey, SessionTable};
 use crate::tokenizer::{StreamDecoder, Tokenizer};
 use axum::body::Bytes;
 use axum::extract::State;
@@ -78,6 +78,7 @@ pub struct App {
     /// vision: the rows held by the image requests in flight (text requests never touch it)
     pub image_rows: Arc<crate::vision::RowsInFlight>,
     sessions: Mutex<SessionTable>,
+    image_sessions: Mutex<ImageSessionTable>,
     think_end_id: Option<u32>,
     counter: AtomicU64,
 }
@@ -87,7 +88,17 @@ impl App {
         let think_end_id = tok.token_id("</think>");
         let gate = Gate::new(cfg.hold);
         let image_rows = crate::vision::RowsInFlight::new(cfg.max_image_rows_in_flight);
-        Arc::new(App { cfg, tok, engine, gate, image_rows, sessions: Mutex::new(SessionTable::new(256, 16 << 20)), think_end_id, counter: AtomicU64::new(0) })
+        Arc::new(App {
+            cfg,
+            tok,
+            engine,
+            gate,
+            image_rows,
+            sessions: Mutex::new(SessionTable::new(256, 16 << 20)),
+            image_sessions: Mutex::new(ImageSessionTable::new(32, 8 << 20)),
+            think_end_id,
+            counter: AtomicU64::new(0),
+        })
     }
 
     /// The session table an earlier run saved (session.rs `load`), for the next turns of its
@@ -674,6 +685,7 @@ struct Gen {
     session_id: u64,
     prompt_text: String,
     prompt_ids: Vec<u32>,
+    image_spans: Option<Vec<ImageSpanKey>>,
     rx: mpsc::UnboundedReceiver<EngineEvent>,
     stop_ids: Vec<u32>,
     stopper: StopMatcher,
@@ -758,7 +770,11 @@ impl Gen {
                 EngineEvent::Done(d) => {
                     self.done = true;
                     if d.reason == DoneReason::Error {
-                        self.app.sessions.lock().unwrap().abandon(self.session_id);
+                        if self.image_spans.is_some() {
+                            self.app.image_sessions.lock().unwrap().abandon(self.session_id);
+                        } else {
+                            self.app.sessions.lock().unwrap().abandon(self.session_id);
+                        }
                         self.app.engine.release(self.session_id);
                         return Some(Err(if d.error.is_empty() { "engine error".into() } else { d.error }));
                     }
@@ -781,7 +797,11 @@ impl Gen {
                         Some(te) if self.parser_was_thinking() => kept.iter().position(|&x| x == te).unwrap_or(kept.len()),
                         _ => 0,
                     };
-                    self.app.sessions.lock().unwrap().finish(self.session_id, &self.prompt_text, &self.prompt_ids, &self.ids, &self.app.tok);
+                    if let Some(spans) = &self.image_spans {
+                        self.app.image_sessions.lock().unwrap().finish(self.session_id, &self.prompt_ids, &self.ids, spans);
+                    } else {
+                        self.app.sessions.lock().unwrap().finish(self.session_id, &self.prompt_text, &self.prompt_ids, &self.ids, &self.app.tok);
+                    }
                     let usage = Usage { prompt: self.prompt_ids.len(), cached: d.cached_tokens, completion: self.kept, reasoning };
                     let total = self.t0.elapsed().as_secs_f64();
                     let ttft = self.first_token.map_or(total, |t| (t - self.t0).as_secs_f64());
@@ -864,10 +884,18 @@ impl Drop for Gen {
             self.app.engine.cancel(self.req_id);
             if self.first_token.is_some() {
                 // Prefill completed and at least one token arrived: keep the processed prefix.
-                self.app.sessions.lock().unwrap().finish(self.session_id, &self.prompt_text, &self.prompt_ids, &self.ids, &self.app.tok);
+                if let Some(spans) = &self.image_spans {
+                    self.app.image_sessions.lock().unwrap().finish(self.session_id, &self.prompt_ids, &self.ids, spans);
+                } else {
+                    self.app.sessions.lock().unwrap().finish(self.session_id, &self.prompt_text, &self.prompt_ids, &self.ids, &self.app.tok);
+                }
             } else {
                 // Cancelled before prefill finished: engine state is unknown or never created.
-                self.app.sessions.lock().unwrap().abandon(self.session_id);
+                if self.image_spans.is_some() {
+                    self.app.image_sessions.lock().unwrap().abandon(self.session_id);
+                } else {
+                    self.app.sessions.lock().unwrap().abandon(self.session_id);
+                }
                 self.app.engine.release(self.session_id);
             }
         }
@@ -974,6 +1002,7 @@ async fn start(app: &Arc<App>, p: &Prepared, pass: Pass) -> Result<Gen, ApiError
         session_id: plan.session_id,
         prompt_text: p.prompt.clone(),
         prompt_ids: plan.ids,
+        image_spans: None,
         rx,
         stop_ids,
         stopper: StopMatcher::new(p.stops.clone()),
@@ -993,11 +1022,26 @@ async fn start(app: &Arc<App>, p: &Prepared, pass: Pass) -> Result<Gen, ApiError
     })
 }
 
+struct ImagePlanGuard {
+    app: Arc<App>,
+    session_id: Option<u64>,
+    in_place: bool,
+}
+
+impl Drop for ImagePlanGuard {
+    fn drop(&mut self) {
+        if let Some(sid) = self.session_id.take() {
+            self.app.image_sessions.lock().unwrap().rollback_plan(sid, self.in_place);
+        }
+    }
+}
+
 /// A request with images (docs/vision.md): its images through the encoder, the placeholders expanded into
-/// their spans, and a session of its own that the engine frees at the end (no KEEP) and the text table
-/// never sees, so text requests' prefix reuse is untouched.
+/// their spans, and prefix reuse tracked in `image_sessions` (isolated from the text `SessionTable` so text
+/// prefix reuse is untouched).
 async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::protocol::HelloEngine) -> Result<Gen, ApiError> {
     let bad = |msg: String| ApiError(StatusCode::BAD_REQUEST, "invalid_request_error".into(), msg);
+    let unavailable = |msg: String| ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), msg);
     let Some(addr) = app.cfg.vision_addr.clone() else {
         return Err(bad("image, audio and video input are not supported".into()));
     };
@@ -1022,35 +1066,45 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
     if ids.len() >= ctx {
         return Err(bad(format!("the prompt is {} tokens with its images; the context window is {ctx}", ids.len())));
     }
+    let spans: Vec<ImageSpanKey> = (0..starts.len()).map(|i| (starts[i], enc.rows[i], enc.hashes[i])).collect();
+    let (plan, released) = app.image_sessions.lock().unwrap().plan(&ids, &spans);
+    for s in released {
+        app.engine.release(s);
+    }
+    let mut plan_guard = ImagePlanGuard { app: app.clone(), session_id: Some(plan.session_id), in_place: plan.in_place };
     let max_new = (p.max_tokens as usize).min(ctx - ids.len()) as u32;
     let mut stop_ids = p.stop_ids.clone();
     if !p.ignore_eos {
         stop_ids.push(info.eos_id);
     }
-    let session_id = (1u64 << 63) | u64::from_str_radix(&app.random_hex(15), 16).unwrap_or(1);
+    let session_id = plan.session_id;
     let submit = Submit {
         req_id: 0,
         session_id,
-        base_session_id: 0,
+        base_session_id: plan.base_session_id,
         seed: p.seed.unwrap_or(0),
         temperature: p.temperature,
         top_p: p.top_p,
         top_k: p.top_k,
         max_new_tokens: max_new,
-        flags: crate::protocol::FLAG_IMAGES
+        flags: FLAG_KEEP
+            | crate::protocol::FLAG_IMAGES
             | if p.seed.is_some() { FLAG_SEED } else { 0 }
             | if p.logprobs { FLAG_LOGPROBS } else { 0 },
         n_top_logprobs: if p.logprobs { p.top_logprobs } else { 0 },
-        prefix_hint: 0,
+        prefix_hint: plan.reused as u32,
         stop_ids: stop_ids.clone(),
         prompt: ids.clone(),
         images: Some(crate::vision::payload(&starts, enc)), // the encoder's buffer itself, not a copy
         prediction: Vec::new(),
     };
-    let (req_id, rx) = app.engine.submit(submit).map_err(|e| ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e))?;
+    let (req_id, rx) = app.engine.submit(submit).map_err(unavailable)?;
+    plan_guard.session_id = None;
     eprintln!(
-        "req {req_id} images: {n_images} ({n_rows} rows), encoder {encoder_ms:.0} ms; prompt {} ids; session {session_id} (not kept)",
-        ids.len()
+        "req {req_id} images: {n_images} ({n_rows} rows), encoder {encoder_ms:.0} ms; prompt {} ids (hint {}); session {session_id} (base {})",
+        ids.len(),
+        plan.reused,
+        plan.base_session_id
     );
     Ok(Gen {
         app: app.clone(),
@@ -1059,6 +1113,7 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
         session_id,
         prompt_text: p.prompt.clone(),
         prompt_ids: ids,
+        image_spans: Some(spans),
         rx,
         stop_ids,
         stopper: StopMatcher::new(p.stops.clone()),
@@ -1998,5 +2053,118 @@ pub(crate) mod tests {
         assert_eq!(cancelled.expect("engine must receive Cancel promptly when SSE client disconnects during prefill").unwrap(), req_id);
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(app.sessions.lock().unwrap().len(), 0, "cancelled pre-prefill request must not record a phantom session");
+    }
+
+    #[tokio::test]
+    async fn image_requests_keep_and_reuse_session_across_turns() {
+        use crate::protocol::{read_frame, Done, DoneReason, Frame, HelloEngine, Tokens, FLAG_KEEP, VERSION};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // Persistent fake vision encoder answering 1 image of 4 rows with fixed hash 0x1234
+        let enc_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let enc_addr = enc_listener.local_addr().unwrap().to_string();
+        let enc_task = tokio::spawn(async move {
+            while let Ok((mut s, _)) = enc_listener.accept().await {
+                let mut n4 = [0u8; 4];
+                if s.read_exact(&mut n4).await.is_err() { break; }
+                let mut body = vec![0u8; u32::from_le_bytes(n4) as usize];
+                if s.read_exact(&mut body).await.is_err() { break; }
+                let hdr = json!({"ok": true, "images": [{"rows": 4, "hash": 0x1234u64, "grid": [1,1,1,2], "ms": 0.1, "bytes": 10}]}).to_string().into_bytes();
+                s.write_all(&(hdr.len() as u32).to_le_bytes()).await.unwrap();
+                s.write_all(&hdr).await.unwrap();
+                let nbytes = 4 * crate::vision::IMAGE_DIM * 2;
+                s.write_all(&(nbytes as u64).to_le_bytes()).await.unwrap();
+                s.write_all(&vec![0u8; nbytes]).await.unwrap();
+            }
+        });
+
+        let sock = std::env::temp_dir().join(format!("dsfront-img-reuse-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&sock);
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let (sub_tx, mut sub_rx) = tokio::sync::mpsc::unbounded_channel();
+        let eng_task = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (mut rd, mut wr) = stream.into_split();
+            let hello = HelloEngine { version: VERSION, max_context: 131072, vocab_size: 130000, eos_id: 1, max_sessions: 48, name: "test".into() };
+            wr.write_all(&Frame::HelloEngine(hello).encode()).await.unwrap();
+            while let Ok(Some((ty, p))) = read_frame(&mut rd).await {
+                if let Ok(Frame::Submit(s)) = Frame::decode(ty, &p, |_| 0) {
+                    let req_id = s.req_id;
+                    let prompt_len = s.prompt.len() as u32;
+                    let hint = s.prefix_hint;
+                    let _ = sub_tx.send((s.session_id, s.base_session_id, s.flags, s.prefix_hint));
+                    // Emit ASCII 'O', 'K' (65, 66 in tiny_tok? Let's emit byte 'O' -> token id)
+                    let t_tok = Tokens { req_id, ids: vec![46], logprobs: None, top: None };
+                    wr.write_all(&Frame::Tokens(t_tok).encode()).await.unwrap();
+                    let done = Done {
+                        req_id,
+                        reason: DoneReason::Stop,
+                        prompt_tokens: prompt_len,
+                        cached_tokens: hint,
+                        completion_tokens: 1,
+                        queue_us: 10,
+                        prefill_us: 100,
+                        decode_us: 100,
+                        error: String::new(),
+                    };
+                    wr.write_all(&Frame::Done(done).encode()).await.unwrap();
+                }
+            }
+        });
+
+        // Build tokenizer with <｜deepseek_image｜> = 129264
+        let b2u = crate::tokenizer::bytes_to_unicode();
+        let mut vocab = serde_json::Map::new();
+        for (b, c) in b2u.iter().enumerate() {
+            vocab.insert(c.to_string(), json!(b as u32));
+        }
+        let tok_json = json!({
+            "added_tokens": [{"id": crate::vision::IMAGE_TOKEN_ID, "content": "<｜deepseek_image｜>", "special": true, "normalized": false}],
+            "model": { "type": "BPE", "vocab": vocab, "merges": [] }
+        });
+        let tok = Arc::new(Tokenizer::from_json(&tok_json.to_string()).unwrap());
+
+        let mut c = cfg();
+        c.vision_addr = Some(enc_addr);
+        let engine = EngineClient::start(sock.clone());
+        assert!(engine.wait_connected(Duration::from_secs(2)).await.is_some());
+        let app = App::new(c, tok.clone(), engine);
+        let http_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = http_listener.local_addr().unwrap();
+        let http_task = tokio::spawn(async move { axum::serve(http_listener, router(app)).await.unwrap() });
+
+        let img_part = json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}});
+        let send_chat = |msgs: Value| async move {
+            let body = serde_json::to_vec(&json!({"messages": msgs, "max_tokens": 8, "temperature": 0.0})).unwrap();
+            let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let head = format!("POST /v1/chat/completions HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+            client.write_all(head.as_bytes()).await.unwrap();
+            client.write_all(&body).await.unwrap();
+            let mut resp = Vec::new();
+            client.read_to_end(&mut resp).await.unwrap();
+            let s = String::from_utf8_lossy(&resp);
+            let json_body = s.split("\r\n\r\n").nth(1).unwrap();
+            serde_json::from_str::<Value>(json_body).unwrap()
+        };
+
+        let r1 = send_chat(json!([{"role": "user", "content": [img_part.clone(), {"type": "text", "text": "hello there picture"}]}])).await;
+        let reply1 = r1["choices"][0]["message"]["content"].as_str().unwrap().to_string();
+        let (sid1, _base1, flags1, _hint1) = sub_rx.recv().await.unwrap();
+        assert_ne!(flags1 & FLAG_KEEP, 0, "image sessions must set FLAG_KEEP for multi-turn KV reuse");
+
+        let r2 = send_chat(json!([
+            {"role": "user", "content": [img_part, {"type": "text", "text": "hello there picture"}]},
+            {"role": "assistant", "content": reply1},
+            {"role": "user", "content": "follow up tool result"}
+        ])).await;
+        assert!(r2["choices"][0]["message"]["content"].is_string());
+        let (sid2, base2, _flags2, hint2) = sub_rx.recv().await.unwrap();
+
+        http_task.abort();
+        eng_task.abort();
+        enc_task.abort();
+        let _ = std::fs::remove_file(&sock);
+        assert!(sid2 == sid1 || base2 == sid1, "turn 2 must reuse or fork turn 1's image session (sid1={sid1}, sid2={sid2}, base2={base2})");
+        assert!(hint2 > 20, "turn 2 must reuse turn 1's prefix tokens (hint2={hint2})");
     }
 }

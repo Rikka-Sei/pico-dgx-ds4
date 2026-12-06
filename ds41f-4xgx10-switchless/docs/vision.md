@@ -23,18 +23,21 @@ decode: untouched (no flag, no branch, same graphs)
   3.8k patches on GB10); the shim passes contiguous 4D views and gets the flash kernel (0.65 ms), same values to
   bf16 rounding. http(s) URLs are fetched with a size cap and only from public addresses (no SSRF into the LAN).
 - **dsfront**: with `--vision-addr HOST:PORT`, `image_url` and `image` parts are accepted (without it they are
-  refused as before). The chat encoding already wrote one placeholder per image (encoding.py's rules). An image
-  request gets a session of its own that is not kept and never enters the text session table, so text prefix reuse
-  is unaffected (and image turns are not prefix-cached; v1).
+  refused as before). The chat encoding already wrote one placeholder per image (encoding.py's rules). Image
+  requests use a dedicated `ImageSessionTable` (32 sessions, 8M tokens, session IDs tagged with bit 63) isolated
+  from the text `SessionTable`, matching both token prefixes and `(start, rows, sha256)` image spans (`span_lcp`)
+  with `FLAG_KEEP` so multi-turn multimodal sessions reuse cached KV states while leaving text prefix reuse untouched.
 - **Protocol**: `SubmitFlags::kFlagImages = 8`; after `prompt[]`: `u32 n`, `ImageSpan {u32 start, u32 rows,
   u64 hash}[n]`, then the rows. A text SUBMIT is byte-identical to before.
-- **Engine**: rank 0 checks that every span covers image ids only, broadcasts the spans and rows (`kCmdImages`,
-  ~25-45 ms for 200-450 rows), and marks span positions -1 in the Engram history. The prefill chunk embeds as
-  before, then overwrites the span rows; the MoE router reruns `router_topk` with `bias_vl` on span rows only
-  (model.py `Gate`); Engram's value contribution is zeroed on span rows and their n-grams are dead
-  (model.py `token_mask`), via the existing `live` rule in `hash_positions` (a negative id is dead). Span rows always
-  take the chunk path (the small-rows step path has no injection). After the prompt, the spans are cleared.
-  Every new line of engine code is behind `!img_span.empty()` or the flag.
+- **Engine**: rank 0 checks that every span covers image ids only, truncates any reused prefix `q` at the first
+  mismatched `ImageSpan` (`srv::span_lcp`), broadcasts the spans and rows (`kCmdImages`, ~25-45 ms for 200-450 rows)
+  only when at least one span extends past `q` (`sp.start + sp.rows > q`), and marks new span positions -1 in the
+  Engram history. The prefill chunk embeds as before, then overwrites the span rows; the MoE router reruns
+  `router_topk` with `bias_vl` on span rows only (model.py `Gate`); Engram's value contribution is zeroed on span
+  rows and their n-grams are dead (model.py `token_mask`), via the existing `live` rule in `hash_positions` (a
+  negative id is dead). Span rows always take the chunk path (the small-rows step path has no injection). After the
+  prompt, the committed spans are saved on the session for prefix reuse. Every new line of engine code is behind
+  `!img_span.empty()` or the flag.
 
 The served checkpoint's vision tensors and `bias_vl` are byte-identical to stock 1017.
 
@@ -140,7 +143,7 @@ The encoder's request limits have CPU tests that need only torch (no model, no G
 ```
 docker run -d --name dsgx10-vision --restart unless-stopped --gpus all --net=host --memory=6g -e VISION_PRELOAD=1 \
   -v $MODEL:/model:ro -v $PWD/tools/vision:/app:ro --entrypoint python3 <image with torch + PIL + safetensors> \
-  /app/vision_encoder.py --host 127.0.0.1 --port 18950 --max-images 100
+  /app/vision_encoder.py --host 127.0.0.1 --port 18950 --max-images 100 --cache-mb 256
 dsfront serve ... --vision-addr 127.0.0.1:18950
 ```
 
@@ -212,9 +215,8 @@ python3 tools/vision/smoke_video.py http://127.0.0.1:PORT/v1/chat/completions cl
 With a clip showing known codes in successive scenes, add `--expected 1111 2222 3333` to assert
 their order. The live smoke script needs Pillow; generating or decoding clips on the client is not required.
 
-## Not done (v1)
+## Not done
 
-- No prefix reuse for image turns (each image request prefills its whole prompt).
-- Images are encoded one at a time on one GPU; no batching across requests.
+- Images are encoded one at a time on one GPU (repeated images hit the `--cache-mb` SHA-256 LRU cache in 0 ms, but uncached images are not batched across requests).
 - `input_image` (Responses API) and audio parts are refused.
 

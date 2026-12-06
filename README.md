@@ -244,6 +244,32 @@ flowchart TD
 
 ---
 
+### 3.11 多模态长上下文增量 KV 前缀复用与生产高可用加固
+
+围绕真实 Coding Agent（如 `omp`）在 500K–600K+ 超长上下文多轮对话与工具调用中的线上负载，本分支补齐了多模态增量 KV 前缀复用链路，并通过先写失败回归测试（RED）再验证修复通过（GREEN）的流程加固了多项底层并发与边界可靠性路径：
+
+#### 1. 多模态会话增量 KV 前缀复用与 ViT 哈希缓存
+- **问题成因**：上游 `vision` v1 路径对含图请求不携带 `FLAG_KEEP` 且绕过前端会话表（`cached = 0`）。一旦多轮对话历史中出现过任意图像，后续每一次工具调用返回（`tool_calls` -> `tool` 结果）或短追问都会退化为全量冷 Prefill；在 470K–606K 上下文下，单次工具调用的增量词元虽仅有数十个，却需重复耗费 `45.2–59.3 s` 重算整段历史。
+- **三端协同实现**（[`vision_encoder.py`](ds41f-4xgx10-switchless/tools/vision/vision_encoder.py)、[`session.rs`](ds41f-4xgx10-switchless/frontend/src/session.rs)、[`server.rs`](ds41f-4xgx10-switchless/frontend/src/server.rs)、[`prefix.h`](ds41f-4xgx10-switchless/engine/server/prefix.h)、[`serve.cpp`](ds41f-4xgx10-switchless/engine/server/serve.cpp)）：
+  1. **前端双表物理隔离与跨度前缀规划**：在 `dsfront` 新增独立的 `ImageSessionTable`（容量 32 会话 / 800 万词元，会话 ID 置最高位 `1 << 63` 与纯文本 `SessionTable` 严格隔离，纯文本请求路径零变动），联合词元序列与图像跨度三元组 `(start, rows, sha256)` 计算最长公共前缀 `span_lcp`，自动选择原位续写（`base = 0`）或从已有会话快照分叉（`base > 0`），并置 `FLAG_KEEP` 保留多模态会话状态；
+  2. **引擎侧跨度一致性截断与条件跳过 RDMA 广播**：Rank 0 在 `Session` 中持久化已提交的 `ImageSpan` 列表，重用历史前通过 `srv::span_lcp` 校验图像起止位置与内容哈希；当所有图像跨度均位于已复用前缀 `[0, q)` 内部（`sp.start + sp.rows <= q`）时，直接跳过向 4 节点的 `kCmdImages` RDMA 广播（`0 ms`）；当客户端上下文压缩回滚至早期窗口快照（`q < sp.start + sp.rows`）时，自动按需重发未覆盖跨度并复用既有分块偏移注入逻辑；
+  3. **ViT 编码器内存 LRU 缓存**：`vision_encoder.py` 新增 `--cache-mb`（生产配置 `256 MiB`），按原始图像字节 SHA-256 缓存对齐后的 BF16 视觉特征行，多轮重发历史图像时单图编码耗时由 `~120–440 ms` 降至 `0.0 ms`（同时对缓存命中项保持 `--max-image-rows` 配额门控）。
+- **606K 真实 Agent（`omp`）多轮工具调用同台实测**（`DeepSeek-V4.1-Flash-1017`，`606,609` 词元结构化日志 + PNG 图像 + `read` 工具调用 + `omp -c` 续接）：
+
+| 实测阶段（本地 `omp` Agent，~606K 上下文） | 纯文本基线（无图） | 多模态修复前（`vision` v1） | **多模态修复后（本分支）** | 关键变化 |
+|---|---:|---:|---:|---|
+| **Turn 1 首请求（`606.6K` 冷启动 -> `tool_calls`）** | TTFT `59.02 s`（`cached 0`） | TTFT `59.16 s`（`cached 0`） | **TTFT `58.83 s`**（`cached 0`，`10,313 tok/s`） | 冷预填充吞吐保持一致 |
+| **Turn 1 工具结果续接（`606,703` 词元 -> 最终回答）** | TTFT `0.097 s`（`cached 606,378`） | TTFT `59.25 s`（`cached 0`） | **TTFT `0.096 s`**（`cached 606,682`，ViT `0.0 ms`，跳过广播） | 工具续接 TTFT **缩短 `617×`**；Turn 1 总墙钟 `129.86 -> 69.39 s` |
+| **Turn 2 `omp -c` 截断续接（`266,320` 词元）** | TTFT `0.547 s`（`cached 262,144`） | TTFT `25.23 s`（`cached 0`） | **TTFT `0.564 s`**（`cached 262,144` 快照，ViT `0.0 ms`） | 次轮 TTFT **缩短 `44.7×`**；Turn 2 总墙钟 `28.82 -> 3.79 s`（**`7.6×`**） |
+
+#### 2. 生产高可用与边界可靠性加固
+1. **Copy 验证图（`DSGB10_COPY=1` + `DSGB10_EXACT_SOLO`）首轮启动互锁修复**（[`spec.cu`](ds41f-4xgx10-switchless/engine/model/spec.cu)、[`cmd.h`](ds41f-4xgx10-switchless/engine/server/cmd.h)、[`serve.cpp`](ds41f-4xgx10-switchless/engine/server/serve.cpp)）：`cgraphs` 此前在 `cudaGraphInstantiate` 后未执行预上传，首次进入 `launch_verify_batch` 时（`late.on == true`，GPU 流内 `ops::wait_seq` 正在自旋等待宿主机提交 `engram_late_rows`），`cudaGraphLaunch` 触发 CUDA 隐式首次上传同步，造成四节点宿主机与设备流 AB-BA 死锁。现已在构图阶段统一补充 `cudaGraphUpload(e, st)` 与流同步，并为命令环与服务主循环补齐 `WdGuard` 细粒度看门狗阶段追踪。
+2. **RoCEv2 16B 内联标志字 DMA 可见性顺序修复**（[`ring.h`](ds41f-4xgx10-switchless/engine/comm/ring.h)）：将 `comm::Flag` 布局调整为 `{nbytes, op}` 位于字节 `0..7`、轮询序号 `seq` 位于末尾字节 `8..15`，契合 PCIe / RoCEv2 递增地址写入顺序，消除 CPU 代理线程先观测到新 `seq` 而读出旧 `nbytes/op` 的竞态窗口。
+3. **极小正温度上溢与异常输入越界防护**（[`sample.cu`](ds41f-4xgx10-switchless/engine/model/sample.cu)、[`dspark.cu`](ds41f-4xgx10-switchless/engine/dspark/dspark.cu)、[`common.cuh`](ds41f-4xgx10-switchless/engine/kernels/common.cuh)、[`reliability_test.cu`](ds41f-4xgx10-switchless/engine/model/tests/reliability_test.cu)）：将 `0 < temperature < 1e-4`（如 `1e-38`）统一收敛至贪婪路径（`T = 0`），避免 `1.0f / T` 上溢为 `+Inf` 导致整行对数几率退化为 `NaN`；同时将 `k_argmax`、`k_gumbel_max` 及 MoE Top-K 路由器的初始回退索引约束在合法词表/专家区间内，防止全 `NaN`/`-Inf` 行触发 `INT_MAX` 或 `1 << 30` 显存越界。
+4. **前端客户端断连取消与会话槽回滚守卫**（[`server.rs`](ds41f-4xgx10-switchless/frontend/src/server.rs)、[`session.rs`](ds41f-4xgx10-switchless/frontend/src/session.rs)）：新增 `PlanGuard` 与 `ImagePlanGuard` 在请求提前中断时自动释放 `busy` 会话锁，在 SSE 流 `start()` 与 `gen.next()` 处监听 `tx.closed()` 并下发 `abandon`，同时对超长 `stop` / `stop_token_ids`（`> 32`）返回明确 `400` 校验错误。
+
+---
+
 ## 四、构建、部署与复现（4× DGX Spark 无交换机环）
 
 ### 1. 环境前置检查
@@ -259,17 +285,19 @@ cd ds41f-4xgx10-switchless
 cmake -S engine -B engine/build
 cmake --build engine/build -j4
 
-# 可选：运行全部算子与集合通信精度单元测试
-cmake --build engine/build --target test_nvfp4_moe test_acomb test_wide128 test_fp4blocks test_moe_prune coll_tests -j4
+# 可选：运行全部算子、集合通信与边界可靠性单元测试
+cmake --build engine/build --target test_nvfp4_moe test_acomb test_wide128 test_fp4blocks test_moe_prune coll_tests reliability_test -j4
 ./engine/build/kernels/test_nvfp4_moe
 ./engine/build/kernels/test_acomb
 ./engine/build/kernels/test_wide128
 ./engine/build/dspark/test_fp4blocks
 ./engine/build/kernels/test_moe_prune
 ./engine/build/comm/coll_tests
+./engine/build/model/reliability_test
+python3 -m unittest discover -s tools/vision -p 'test_encoder_limits.py'
 
-# 编译 Rust OpenAI 兼容前端 dsfront
-(cd frontend && cargo build --release -j4)
+# 编译并测试 Rust OpenAI 兼容前端 dsfront
+(cd frontend && cargo test --lib && cargo build --release -j4)
 ```
 
 ### 3. 编写集群配置文件（脱敏模板）
@@ -342,6 +370,11 @@ engine/server/ring.sh engine/comm/run4.sh engine/build/comm/ring_test
 # 2) 生成 API Key（权限必须 600）
 (umask 077; openssl rand -hex 24 > "$BASE/api-key")
 
+# 2.5) 可选：在 Rank 0 启动 ViT 多模态编码侧车（约占 0.95 GiB 显存，--cache-mb 256 启用图像特征 LRU 缓存）
+#      启用后在下方 DSGB10_FRONT_ARGS 末尾追加：--vision-addr 127.0.0.1:18950
+VISION_PRELOAD=1 python3 tools/vision/vision_encoder.py \
+  --model "$CKPT" --host 127.0.0.1 --port 18950 --max-images 100 --cache-mb 256 &
+
 # 3) 启动推理服务（以下为生产推荐的严格无损配置：0% 分布损失，48 槽位 + Wide128 + 草稿块四比特 + 批精确词头）
 #    注意：无交换机直连环不要加 DSGB10_RING_DIRECT / DSGB10_RING_RSBAL；所有有损开关默认关闭
 DSGB10_ADDR="127.0.0.1" \
@@ -393,7 +426,7 @@ DSGB10_KEY_FILE="$BASE/api-key" DSGB10_MODEL="DeepSeek-V4.1-Flash-1017" \
 - **底层引擎、RoCE 环、核心核函数与草稿框架**：Andy Shu / [blaesus/dsgx10](https://github.com/blaesus/dsgx10)（MIT）
 - **多用户并发、1M 上下文、Wide64 宽步与 Stack4/v2 优化**：Pico / [Picom-code/pico-dgx-ds4](https://github.com/Picom-code/pico-dgx-ds4)（MIT）
 - **模型、DSpark 架构与多模态 PR**：DeepSeek、MiaAI-Lab
-- **本分支新增工作**：NVFP4 `Layout::L4` 转换/校验器、`sm_121a` 原生 NVFP4 MoE 内核与单元测试、MXFP4 Engram 适配、Safetensors Overlay 机制、`dsw_fold_mxfp4` 零损折叠工具、无损 Prefill `DSGB10_PF_ACOMB` 原子累加与 `DSGB10_PF_OVERLAP` 双流重叠路径、无损 `Wide128` 与 64 并发槽位解码扩容、选择性草稿块四比特化 `--draft-blocks4` 与内联批精确词头 `DSGB10_CERT_BATCH=1`、`/v1/chat/completions` `logprobs` 透传与 `quality_eval.py` 定量损失套件、显式开关控制的可选有损解码裁剪 `DSGB10_MOE_PRUNE` 与预填充半精度归约 `DSGB10_PF_RS_BF16`，以及 4× DGX Spark 无交换机双轨 `/31` 环实测调优与系列实验报告（[`reports/`](reports/README.md)）。
+- **本分支新增工作**：NVFP4 `Layout::L4` 转换/校验器、`sm_121a` 原生 NVFP4 MoE 内核与单元测试、MXFP4 Engram 适配、Safetensors Overlay 机制、`dsw_fold_mxfp4` 零损折叠工具、无损 Prefill `DSGB10_PF_ACOMB` 原子累加与 `DSGB10_PF_OVERLAP` 双流重叠路径、无损 `Wide128` 与 64 并发槽位解码扩容、选择性草稿块四比特化 `--draft-blocks4` 与内联批精确词头 `DSGB10_CERT_BATCH=1`、`/v1/chat/completions` `logprobs` 透传与 `quality_eval.py` 定量损失套件、显式开关控制的可选有损解码裁剪 `DSGB10_MOE_PRUNE` 与预填充半精度归约 `DSGB10_PF_RS_BF16`、多模态长上下文增量 KV 前缀复用（`ImageSessionTable` + `span_lcp` + ViT SHA-256 缓存）与生产高可用加固（Copy 图预上传、RoCE Flag 内存序、极小温度/越界防护与前端断连守卫），以及 4× DGX Spark 无交换机双轨 `/31` 环实测调优与系列实验报告（[`reports/`](reports/README.md)）。
 
 本项目继续沿用 MIT 协议（详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)），不包含任何模型权重。
 

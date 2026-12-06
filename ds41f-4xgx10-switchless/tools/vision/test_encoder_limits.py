@@ -22,7 +22,7 @@ import torch
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def load_encoder(max_rows=100):
+def load_encoder(max_rows=100, extra_args=()):
     """vision_encoder imported against a stand-in checkpoint directory, with --max-rows MAX_ROWS."""
     model = tempfile.mkdtemp(prefix="vision-test-model-")
     os.makedirs(os.path.join(model, "inference"))
@@ -41,7 +41,7 @@ def load_encoder(max_rows=100):
     saved = {k: sys.modules.get(k) for k in ("image_processor", "vision", "vision_encoder")}
     sys.modules.update({"image_processor": ip, "vision": vision})
     sys.modules.pop("vision_encoder", None)
-    argv, sys.argv = sys.argv, ["vision_encoder.py", "--model", model, "--max-rows", str(max_rows)]
+    argv, sys.argv = sys.argv, ["vision_encoder.py", "--model", model, "--max-rows", str(max_rows), *extra_args]
     sys.path.insert(0, HERE)
     try:
         import vision_encoder as enc
@@ -140,6 +140,18 @@ class RowLimitTests(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_embedding_cache_reuses_identical_images_and_enforces_row_cap(self):
+        enc = load_encoder(max_rows=100, extra_args=("--cache-mb", "16"))
+        out1, data1 = enc.handle({"images": [image(30), image(40)]})
+        self.assertEqual(len(enc.calls), 2)
+        out2, data2 = enc.handle({"images": [image(30), image(40)]})
+        self.assertEqual(len(enc.calls), 2, "cached images must not invoke ViT/Aligner again")
+        self.assertEqual(data1, data2)
+        self.assertEqual([x["hash"] for x in out1], [x["hash"] for x in out2])
+        with self.assertRaises(enc.TooManyRows):
+            enc.handle({"images": [image(30), image(40), image(40)]})
+        self.assertEqual(len(enc.calls), 2, "row limit must still reject cached spans over max_rows")
 
 
 if __name__ == "__main__":

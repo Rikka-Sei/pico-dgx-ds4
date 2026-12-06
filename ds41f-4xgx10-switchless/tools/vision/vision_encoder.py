@@ -19,6 +19,7 @@ Over it the reply is {"ok": false, "code": "too_many_rows", "error"} and encodin
 """
 
 import argparse
+from collections import OrderedDict
 import hashlib
 import json
 import os
@@ -51,6 +52,7 @@ p.add_argument("--max-bytes", type=int, default=32 << 20)  # per fetched image
 p.add_argument("--max-video-bytes", type=int, default=128 << 20)
 p.add_argument("--video-timeout-s", type=float, default=60)
 p.add_argument("--idle-unload-s", type=float, default=0)   # 0: keep the weights resident
+p.add_argument("--cache-mb", type=int, default=0)          # SHA-256 LRU cache of encoded bf16 image spans (0: off)
 a = p.parse_args()
 
 sys.path.insert(0, os.path.join(a.model, "inference"))
@@ -87,6 +89,9 @@ _model = None
 _lock = threading.Lock()
 _video_lock = threading.Lock()
 _last = time.time()
+_cache = OrderedDict()
+_cache_bytes = 0
+_cache_cap = max(0, a.cache_mb) << 20
 
 
 def log(*x):
@@ -283,6 +288,7 @@ def row_limit(req):
 
 
 def handle(req):
+    global _cache_bytes
     recs = req.get("images") or []
     if not recs or len(recs) > a.max_images:
         raise ValueError("between 1 and %d images per request" % a.max_images)
@@ -292,6 +298,21 @@ def handle(req):
         for k, r in enumerate(recs, 1):
             t0 = time.time()
             raw = fetch(r)
+            h = hashlib.sha256(raw).digest()
+            hit = _cache.get(h) if _cache_cap > 0 else None
+            if hit is not None:
+                n_rows, g, blob = hit
+                total += n_rows
+                if total > limit:
+                    raise TooManyRows("at most %d image tokens per request; the first %d of %d images already take %d"
+                                      % (limit, k, len(recs), total))
+                _cache.move_to_end(h)
+                ms = 1e3 * (time.time() - t0)
+                blobs.append(blob)
+                out.append({"rows": n_rows, "hash": int.from_bytes(h[:8], "little"), "grid": g, "ms": round(ms, 1),
+                            "bytes": len(raw)})
+                log(f"image {len(raw)} B -> {g[2]}x{g[3]} tokens ({n_rows} rows) in {ms:.1f} ms (cached)")
+                continue
             patches, types, grid = measure(raw)
             total += types.numel()
             if total > limit:  # stop here, before the ViT runs on this image: it and the rest are never encoded
@@ -301,8 +322,14 @@ def handle(req):
             assert span.shape[0] == types.numel(), (span.shape, types.numel())
             torch.cuda.synchronize()
             ms = 1e3 * (time.time() - t0)
-            blobs.append(span.view(torch.int16).cpu().numpy().tobytes())
-            h = hashlib.sha256(raw).digest()
+            blob = span.view(torch.int16).cpu().numpy().tobytes()
+            if _cache_cap > 0 and len(blob) <= _cache_cap:
+                while _cache and _cache_bytes + len(blob) > _cache_cap:
+                    _, (_, _, old_b) = _cache.popitem(last=False)
+                    _cache_bytes -= len(old_b)
+                _cache[h] = (span.shape[0], g, blob)
+                _cache_bytes += len(blob)
+            blobs.append(blob)
             out.append({"rows": span.shape[0], "hash": int.from_bytes(h[:8], "little"), "grid": g, "ms": round(ms, 1),
                         "bytes": len(raw)})
             log(f"image {len(raw)} B -> {g[2]}x{g[3]} tokens ({span.shape[0]} rows) in {ms:.0f} ms")
