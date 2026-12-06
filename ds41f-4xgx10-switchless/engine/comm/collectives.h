@@ -54,6 +54,10 @@ void reduce_scatter_rows_bf16(const DevChannel& ch, const __nv_bfloat16* in, siz
                               size_t ld_out, int rows, int cols, cudaStream_t st, int blocks = 16);
 void reduce_scatter_rows_f32(const DevChannel& ch, const float* in, size_t ld_in, float* out, size_t ld_out, int rows,
                              int cols, cudaStream_t st, int blocks = 16);
+// Opt-in lossy FFN reduce-scatter (DSGB10_PF_RS_BF16=1): converts fp32 input rows to bf16 into the send buffer
+// (halving wire traffic), accumulates the 4 ranks' bf16 partials in fp32, and writes bf16 out. cols % 8 == 0.
+void reduce_scatter_rows_f32_bf16(const DevChannel& ch, const float* in, size_t ld_in, __nv_bfloat16* out,
+                                  size_t ld_out, int rows, int cols, cudaStream_t st, int blocks = 16);
 
 // All-gather of several buffers in one pipelined collective: for each segment, out = [in_0 | in_1 |
 // in_2 | in_3] of `bytes` each (a multiple of 16). in may be out + rank * bytes (in place).

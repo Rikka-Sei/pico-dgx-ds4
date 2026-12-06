@@ -621,6 +621,16 @@ static int pf_acomb_groups() {
   return g;
 }
 
+static bool pf_rs_bf16(int rank) {
+  static int v = -1;
+  if (v < 0) {
+    v = (std::getenv("DSGB10_PF_RS_BF16") && std::atoi(std::getenv("DSGB10_PF_RS_BF16")) > 0) ? 1 : 0;
+    if (v && rank == 0)
+      std::fprintf(stderr, "pf: DSGB10_PF_RS_BF16=1 enabled (lossy BF16 FFN reduce-scatter, 80 MiB/layer wire)\n");
+  }
+  return v != 0;
+}
+
 void Model::Impl::ffn_p(int L, int M) {
   NVTX_RANGE("ffn L%02d", L);
   Prefill& p = *pf;
@@ -681,6 +691,7 @@ void Model::Impl::ffn_p(int L, int M) {
   mc.phases = (ov & 1) ? (1 | 4) : (1 | 2 | 4);
   mc.acomb = ag_n > 0;
   dsk::moe_prefill(p.yq, p.ys, M, p.ridx, p.rwts, kExperts, w.moe, p.moe_ws, p.ymoe, st, mc);
+  const bool rs_bf16 = pf_rs_bf16(rank);
   const int ngrp = ag_n > 0 ? ag_n : kColGroups;
   const int gcols = kDim / ngrp;
   for (int c = 0; c < ngrp; ++c) {
@@ -688,17 +699,22 @@ void Model::Impl::ffn_p(int L, int M) {
     mc.acomb = ag_n > 0, mc.acomb_slot = c;
     dsk::moe_prefill(p.yq, p.ys, M, p.ridx, p.rwts, kExperts, w.moe, p.moe_ws, p.ymoe, st, mc);
     cs_after(p, st, c);
-    if (fuses)
-      comm::reduce_scatter_rows_f32(ch, p.ymoe + mc.col0, kDim, p.ysum + mc.col0, kDim, Q, gcols, p.cs,
-                                    pf_rsb()[2]);
-    else if (ag_n > 0)
-      dsk::moe_acomb_rs(ch, p.moe_ws, M, kExperts, Q, mc.col0, gcols, c, p.sub, kDim, p.cs, pf_rsb()[1]);
-    else
-      dsk::moe_combine_rs(ch, p.moe_ws, M, kExperts, Q, mc.col0, gcols, p.sub, kDim, p.cs, pf_rsb()[1]);
+    if (fuses) {
+      if (rs_bf16)
+        comm::reduce_scatter_rows_f32_bf16(ch, p.ymoe + mc.col0, kDim, p.sub + mc.col0, kDim, Q, gcols, p.cs,
+                                           pf_rsb()[2]);
+      else
+        comm::reduce_scatter_rows_f32(ch, p.ymoe + mc.col0, kDim, p.ysum + mc.col0, kDim, Q, gcols, p.cs,
+                                      pf_rsb()[2]);
+    } else if (ag_n > 0) {
+      dsk::moe_acomb_rs(ch, p.moe_ws, M, kExperts, Q, mc.col0, gcols, c, p.sub, kDim, p.cs, pf_rsb()[1], rs_bf16);
+    } else {
+      dsk::moe_combine_rs(ch, p.moe_ws, M, kExperts, Q, mc.col0, gcols, p.sub, kDim, p.cs, pf_rsb()[1], rs_bf16);
+    }
   }
   rs_join(p, st);
   if (n == 0) return;
-  if (fuses) ops::f32_to_bf16(p.ysum, p.sub, n * kDim, st);
+  if (fuses && !rs_bf16) ops::f32_to_bf16(p.ysum, p.sub, n * kDim, st);
   // the boundary: x and the next layer's attention input, unless Engram changes x first; after the last
   // layer only the head's collapse
   const int nL = L + 1 < kLayers && !(engram_layer(L + 1) && store) ? L + 1 : -1;

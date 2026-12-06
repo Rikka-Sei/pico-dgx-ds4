@@ -237,14 +237,14 @@ __global__ void __launch_bounds__(kThreads) allgather_bulk_kernel(DevChannel ch,
 // while they reduce s - 1, which a slow block may still do: quarter k is at k len(i), so with a
 // shorter last piece one block's copy lands on another block's part. So the copy first waits until
 // every block has posted s + 1, which each does only after reducing s - 1.
-template <bool kBf16>
+template <bool kBf16, bool kInF32 = false>
 __global__ void __launch_bounds__(kThreads) reduce_scatter_bulk_kernel(DevChannel ch, const uint8_t* in, size_t ld_in,
                                                                        uint8_t* out, size_t ld_out, uint32_t rows,
                                                                        uint32_t rb, uint32_t piece) {
   const uint64_t s0 = next_seq(ch);
   const uint32_t t0 = blockIdx.x * blockDim.x + threadIdx.x, stride = gridDim.x * blockDim.x;
   const size_t qbytes = (size_t)rows * rb, npieces = (qbytes + piece - 1) / piece;
-  const uint32_t upr = rb / 16;  // 16-byte units per row
+  const uint32_t upr = rb / 16;  // 16-byte units per row on wire
   auto len = [&](size_t i) { return (uint32_t)(qbytes - i * piece < piece ? qbytes - i * piece : piece); };
   // byte offset of 16-byte unit u of a quarter's stream, relative to the quarter's (out's) first row
   auto at = [&](size_t u, size_t ld) { return (u / upr) * ld + (u % upr) * 16; };
@@ -254,7 +254,23 @@ __global__ void __launch_bounds__(kThreads) reduce_scatter_bulk_kernel(DevChanne
     uint4* sb = (uint4*)send_buf(ch, s);
     for (int k = 0; k < kRanks; k++) {
       const uint8_t* q = in + (size_t)k * rows * ld_in;
-      for (uint32_t j = t0; j < pl; j += stride) sb[(size_t)k * pl + j] = *(const uint4*)(q + at(u0 + j, ld_in));
+      for (uint32_t j = t0; j < pl; j += stride) {
+        if constexpr (kBf16 && kInF32) {
+          const size_t u = u0 + j;
+          const float* fp = reinterpret_cast<const float*>(q + (u / upr) * ld_in + (u % upr) * 32);
+          const float4 a0 = *reinterpret_cast<const float4*>(fp);
+          const float4 a1 = *reinterpret_cast<const float4*>(fp + 4);
+          uint32_t w[4];
+          __nv_bfloat162 b0 = __floats2bfloat162_rn(a0.x, a0.y);
+          __nv_bfloat162 b1 = __floats2bfloat162_rn(a0.z, a0.w);
+          __nv_bfloat162 b2 = __floats2bfloat162_rn(a1.x, a1.y);
+          __nv_bfloat162 b3 = __floats2bfloat162_rn(a1.z, a1.w);
+          w[0] = *(uint32_t*)&b0, w[1] = *(uint32_t*)&b1, w[2] = *(uint32_t*)&b2, w[3] = *(uint32_t*)&b3;
+          sb[(size_t)k * pl + j] = make_uint4(w[0], w[1], w[2], w[3]);
+        } else {
+          sb[(size_t)k * pl + j] = *(const uint4*)(q + at(u0 + j, ld_in));
+        }
+      }
     }
   };
   copy(0, s0);
@@ -437,15 +453,15 @@ void bulk(const DevChannel& ch, const void* in, void* out, size_t bytes, cudaStr
 }
 
 // rows of rb bytes per quarter (a multiple of 16), row strides in bytes
-template <bool kBf16>
+template <bool kBf16, bool kInF32 = false>
 void rs_bulk(const DevChannel& ch, const void* in, size_t ld_in, void* out, size_t ld_out, size_t rows, size_t rb,
              cudaStream_t st, int blocks) {
   if (rb % 16 || !rb || !rows || rows * rb > 0xffffffffull * 16 || rb > 0xffffffffu || rows > 0xffffffffu)
     die("comm: bulk reduce-scatter of %zu rows of %zu bytes per quarter (a multiple of 16)", rows, rb);
   const uint32_t piece = (ch.cap / 4) & ~63u;
   blocks = blocks < 1 ? 1 : blocks > 48 ? 48 : blocks;
-  reduce_scatter_bulk_kernel<kBf16><<<blocks, kThreads, 0, st>>>(ch, (const uint8_t*)in, ld_in, (uint8_t*)out, ld_out,
-                                                                  (uint32_t)rows, (uint32_t)rb, piece);
+  reduce_scatter_bulk_kernel<kBf16, kInF32><<<blocks, kThreads, 0, st>>>(ch, (const uint8_t*)in, ld_in, (uint8_t*)out,
+                                                                          ld_out, (uint32_t)rows, (uint32_t)rb, piece);
   CUDA_CHECK(cudaGetLastError());
 }
 
@@ -539,6 +555,14 @@ void reduce_scatter_rows_bf16(const DevChannel& ch, const __nv_bfloat16* in, siz
 void reduce_scatter_rows_f32(const DevChannel& ch, const float* in, size_t ld_in, float* out, size_t ld_out, int rows,
                              int cols, cudaStream_t st, int blocks) {
   rs_bulk<false>(ch, in, ld_in * 4, out, ld_out * 4, rows, (size_t)cols * 4, st, blocks);
+}
+
+void reduce_scatter_rows_f32_bf16(const DevChannel& ch, const float* in, size_t ld_in, __nv_bfloat16* out,
+                                  size_t ld_out, int rows, int cols, cudaStream_t st, int blocks) {
+  if (ld_in % 8 || ld_out % 8 || cols % 8)
+    die("comm: reduce_scatter_rows_f32_bf16 requires cols/ld multiples of 8 (got cols=%d ld_in=%zu ld_out=%zu)",
+        cols, ld_in, ld_out);
+  rs_bulk<true, true>(ch, in, ld_in * 4, out, ld_out * 2, rows, (size_t)cols * 2, st, blocks);
 }
 
 void allgather_multi(const DevChannel& ch, const AgSeg* segs, int nseg, cudaStream_t st, int blocks, bool skip_self) {

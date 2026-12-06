@@ -396,11 +396,11 @@ float* moe_acomb_buf(void* ws, int M, int E, int cols, int slot);
 // reduce_scatter_rows_f32 and an fp32 -> bf16 rounding, without the fp32 outputs' trip through
 // memory. One kernel of `blocks` blocks of 256 threads on st, every rank in the same order.
 void moe_combine_rs(const comm::DevChannel& ch, void* ws, int M, int E, int rq, int col0, int cols,
-                    __nv_bfloat16* out, size_t ld_out, cudaStream_t st, int blocks = 32);
+                    __nv_bfloat16* out, size_t ld_out, cudaStream_t st, int blocks = 32, bool bf16_wire = false);
 // Reduce-scatter of an acomb fp32 accumulator slice [M][cols] (already summed with shout in down),
 // discarding each L2 cache line after copy so dirty accumulator lines avoid DRAM write-back.
 void moe_acomb_rs(const comm::DevChannel& ch, void* ws, int M, int E, int rq, int col0, int cols, int slot,
-                  __nv_bfloat16* out, size_t ld_out, cudaStream_t st, int blocks = 32);
+                  __nv_bfloat16* out, size_t ld_out, cudaStream_t st, int blocks = 32, bool bf16_wire = false);
 
 // ---- the decode step's L2 prefetch (l2pf.cu) ------------------------------------------------------
 // While a collective, or the attention, leaves DRAM idle, a side stream prefetches into L2 the weights the
