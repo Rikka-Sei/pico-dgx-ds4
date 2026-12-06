@@ -1,50 +1,64 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 440" width="1280" height="440">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 490" width="1280" height="490">
   <defs>
     <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse">
-      <rect x="1" y="1" width="2" height="2" fill="#2e2e2e"/>
-      <rect x="4" y="4" width="2" height="2" fill="#2e2e2e"/>
+      <rect x="1" y="1" width="2" height="2" fill="#2a2a2a"/>
+      <rect x="4" y="4" width="2" height="2" fill="#2a2a2a"/>
     </pattern>
   </defs>
-  <rect width="1280" height="440" fill="#000000"/>
-  <rect x="24" y="24" width="1232" height="392" fill="none" stroke="#3a3a3a" stroke-width="1.5"/>
-  <text x="60" y="68" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="22" font-weight="700">多用户并发：无损总解码吞吐 (tok/s)</text>
-  <text x="60" y="96" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">4× DGX Spark (GB10) · 无交换机双轨 200G RoCE 环 · 512 输出 token · temperature=0 · tools/bench/bench.py</text>
+  <rect width="1280" height="490" fill="#000000"/>
+  <rect x="24" y="24" width="1232" height="442" fill="none" stroke="#3a3a3a" stroke-width="1.5"/>
 
-  <text x="60" y="143" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="700">无损 copies 48</text>
-  <rect x="255" y="128" width="420" height="20" fill="url(#dots)"/>
-  <rect x="255" y="128" width="396" height="20" fill="#ffffff"/>
-  <text x="691" y="143" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="16" font-weight="700">565.2</text>
-  <text x="761" y="143" fill="#858585" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">48 路重复提示词（无损 OEA=0；开有损 OEA 达 637.5）</text>
+  <text x="60" y="66" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="22" font-weight="700">多用户并发解码：无损与显式有损开关的速度及损失对照 (tok/s)</text>
+  <text x="60" y="93" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13">4× DGX Spark (GB10) · 无交换机双轨 200G RoCE 环 · 实心条为无损 OEA=0（0% 损失），描边条为显式开启有损开关</text>
 
-  <text x="60" y="185" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="700">无损 distinct 64</text>
-  <rect x="255" y="170" width="420" height="20" fill="url(#dots)"/>
-  <rect x="255" y="170" width="330" height="20" fill="#ffffff"/>
-  <text x="691" y="185" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="16" font-weight="700">471.1</text>
-  <text x="761" y="185" fill="#858585" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">64 路独立代码提示词（无损 OEA=0；开有损 OEA 达 537.5）</text>
+  <!-- Scale: max 650 tok/s = 400 px -> 0.6154 px per tok/s -->
+  <text x="60" y="138" fill="#dcdcdc" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="15" font-weight="700">有损 copies 64</text>
+  <rect x="248" y="123" width="400" height="19" fill="url(#dots)"/>
+  <rect x="248" y="123" width="392" height="19" fill="#ffffff" fill-opacity="0.22" stroke="#ffffff" stroke-width="1.5"/>
+  <text x="664" y="138" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">637.5</text>
+  <text x="736" y="138" fill="#9a9a9a" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="13">64 路重复提示词 · OEA=4,12,9 (批内 DEC_KL=0.0064, Top-1=97.5%)</text>
 
-  <text x="60" y="227" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="700">无损 distinct 48</text>
-  <rect x="255" y="212" width="420" height="20" fill="url(#dots)"/>
-  <rect x="255" y="212" width="325" height="20" fill="#e2e2e2"/>
-  <text x="691" y="227" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="16" font-weight="700">464.9</text>
-  <text x="761" y="227" fill="#858585" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">48 路独立代码提示词（保留满额 12 GiB 会话换出池）</text>
+  <text x="60" y="176" fill="#ffffff" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="15" font-weight="700">无损 copies 48</text>
+  <rect x="248" y="161" width="400" height="19" fill="url(#dots)"/>
+  <rect x="248" y="161" width="348" height="19" fill="#ffffff"/>
+  <text x="664" y="176" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">565.2</text>
+  <text x="736" y="176" fill="#cfcfcf" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="13">48 路重复提示词 · 默认无损 OEA=0 (目标分布 0% 损失)</text>
 
-  <text x="60" y="269" fill="#ffffff" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="700">无损 distinct 32</text>
-  <rect x="255" y="254" width="420" height="20" fill="url(#dots)"/>
-  <rect x="255" y="254" width="302" height="20" fill="#c4c4c4"/>
-  <text x="691" y="269" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="16" font-weight="700">431.5</text>
-  <text x="761" y="269" fill="#858585" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">32 路独立代码提示词（较 16 槽无损基线 +23.7%）</text>
+  <text x="60" y="214" fill="#dcdcdc" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="15" font-weight="700">有损 distinct 48</text>
+  <rect x="248" y="199" width="400" height="19" fill="url(#dots)"/>
+  <rect x="248" y="199" width="339" height="19" fill="#ffffff" fill-opacity="0.22" stroke="#dcdcdc" stroke-width="1.5"/>
+  <text x="664" y="214" fill="#e6e6e6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">551.2</text>
+  <text x="736" y="214" fill="#9a9a9a" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="13">48 路独立提示词 · OEA=3,10,6 (DEC_KL=0.0088；OEA=4,12,9 为 533.8)</text>
 
-  <text x="60" y="311" fill="#d0d0d0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="700">无损 distinct 16</text>
-  <rect x="255" y="296" width="420" height="20" fill="url(#dots)"/>
-  <rect x="255" y="296" width="244" height="20" fill="#989898"/>
-  <text x="691" y="311" fill="#d0d0d0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="16" font-weight="700">348.9</text>
-  <text x="761" y="311" fill="#858585" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">16 槽 Wide64 无损基线（开有损 OEA 时为 404.3）</text>
+  <text x="60" y="252" fill="#ffffff" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="15" font-weight="700">无损 distinct 48</text>
+  <rect x="248" y="237" width="400" height="19" fill="url(#dots)"/>
+  <rect x="248" y="237" width="293" height="19" fill="#ffffff"/>
+  <text x="664" y="252" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">476.4</text>
+  <text x="736" y="252" fill="#cfcfcf" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="13">48 路独立提示词 · 默认无损 OEA=0 (0% 损失；64 路无损为 471.1)</text>
 
-  <text x="60" y="353" fill="#a0a0a0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="400">NVFP4 初版 4 路</text>
-  <rect x="255" y="338" width="420" height="20" fill="url(#dots)"/>
-  <rect x="255" y="338" width="99" height="20" fill="#666666"/>
-  <text x="691" y="353" fill="#a0a0a0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="16" font-weight="700">141.1</text>
-  <text x="761" y="353" fill="#858585" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">未折叠 L4、4 槽位初始基线</text>
+  <text x="60" y="290" fill="#dcdcdc" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="15" font-weight="700">有损 distinct 16</text>
+  <rect x="248" y="275" width="400" height="19" fill="url(#dots)"/>
+  <rect x="248" y="275" width="271" height="19" fill="#ffffff" fill-opacity="0.22" stroke="#cfcfcf" stroke-width="1.5"/>
+  <text x="664" y="290" fill="#e0e0e0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">440.1</text>
+  <text x="736" y="290" fill="#9a9a9a" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="13">16 路独立提示词 · MOE_PRUNE=3,0.78 (KL=0.042；仅 OEA 为 417.9, KL=0.009)</text>
 
-  <text x="60" y="396" fill="#707070" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13">主条形均为无损自然 Top-6 路由 (OEA=0) · Wide128 宽步 · 4×1M + 60×128K 槽位 · 无 RoCE 交换机</text>
+  <text x="60" y="328" fill="#e0e0e0" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="15" font-weight="700">无损 distinct 16</text>
+  <rect x="248" y="313" width="400" height="19" fill="url(#dots)"/>
+  <rect x="248" y="313" width="222" height="19" fill="#d0d0d0"/>
+  <text x="664" y="328" fill="#e0e0e0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">360.9</text>
+  <text x="736" y="328" fill="#c0c0c0" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="13">16 路独立提示词 · 默认无损 OEA=0 (0% 损失，单人 22.6 tok/s)</text>
+
+  <text x="60" y="366" fill="#dcdcdc" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="15" font-weight="700">有损 distinct 4</text>
+  <rect x="248" y="351" width="400" height="19" fill="url(#dots)"/>
+  <rect x="248" y="351" width="169" height="19" fill="#ffffff" fill-opacity="0.22" stroke="#bdbdbd" stroke-width="1.5"/>
+  <text x="664" y="366" fill="#d8d8d8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">274.2</text>
+  <text x="736" y="366" fill="#9a9a9a" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="13">4 路独立提示词 · MOE_PRUNE=3,0.78 (单人 68.6, KL=0.042；OEA 为 237.4)</text>
+
+  <text x="60" y="404" fill="#d0d0d0" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="15" font-weight="700">无损 distinct 4</text>
+  <rect x="248" y="389" width="400" height="19" fill="url(#dots)"/>
+  <rect x="248" y="389" width="131" height="19" fill="#a8a8a8"/>
+  <text x="664" y="404" fill="#d0d0d0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">212.9</text>
+  <text x="736" y="404" fill="#b0b0b0" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="13">4 路独立提示词 · 默认无损 OEA=0 + CERT_BATCH=1 (0% 损失，单人 53.2)</text>
+
+  <text x="60" y="444" fill="#707070" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="12.5">默认生产服务保持 OEA=0 与 MOE_PRUNE 关闭（0% 路由损失） · Wide128 宽步 · 4×1M + 60×128K 槽位 · 无 RoCE 交换机</text>
 </svg>

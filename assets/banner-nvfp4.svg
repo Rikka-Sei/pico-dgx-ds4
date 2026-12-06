@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360">
-  <rect width="1280" height="360" fill="#000000"/>
-  <rect x="24" y="24" width="1232" height="312" fill="none" stroke="#3a3a3a" stroke-width="1.5"/>
-  <text x="640" y="54" text-anchor="middle" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="14">~/pico-dgx-ds4  ·  NVFP4 -&gt; MXFP4 零损折叠</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 368" width="1280" height="368">
+  <rect width="1280" height="368" fill="#000000"/>
+  <rect x="24" y="24" width="1232" height="320" fill="none" stroke="#3a3a3a" stroke-width="1.5"/>
+  <text x="640" y="54" text-anchor="middle" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="14">~/pico-dgx-ds4  ·  NVFP4 -&gt; MXFP4 零损折叠  ·  无损默认 + 显式有损开关</text>
   <g>
     <rect x="159" y="77" width="56" height="15" fill="none" stroke="#cfcfcf" stroke-width="1.5"/>
     <rect x="159" y="92" width="14" height="15" fill="none" stroke="#cfcfcf" stroke-width="1.5"/>
@@ -144,21 +144,25 @@
     <rect x="1098" y="117" width="14" height="15" fill="#ffffff"/>
     <rect x="1098" y="132" width="14" height="15" fill="#ffffff"/>
   </g>
-  <text x="640" y="196" text-anchor="middle" fill="#9a9a9a" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5">DeepSeek-V4.1-Flash-1017-NVFP4  ·  4× DGX Spark 无交换机双轨 200G RoCE 环  ·  1M 上下文</text>
+  <text x="640" y="192" text-anchor="middle" fill="#9a9a9a" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5">DeepSeek-V4.1-Flash-1017-NVFP4  ·  4× DGX Spark 无交换机双轨 200G RoCE 环  ·  1M 上下文</text>
 
-  <line x1="364" y1="228" x2="364" y2="306" stroke="#3a3a3a" stroke-width="1.5"/>
-  <line x1="654" y1="228" x2="654" y2="306" stroke="#3a3a3a" stroke-width="1.5"/>
-  <line x1="916" y1="228" x2="916" y2="306" stroke="#3a3a3a" stroke-width="1.5"/>
+  <line x1="364" y1="220" x2="364" y2="322" stroke="#3a3a3a" stroke-width="1.5"/>
+  <line x1="654" y1="220" x2="654" y2="322" stroke="#3a3a3a" stroke-width="1.5"/>
+  <line x1="916" y1="220" x2="916" y2="322" stroke="#3a3a3a" stroke-width="1.5"/>
 
-  <text x="210" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="40" font-weight="700">86.6/153</text>
-  <text x="210" y="298" text-anchor="middle" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">单用户 Chat / Code (tok/s)</text>
+  <text x="206" y="262" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="38" font-weight="700">85 / 150</text>
+  <text x="206" y="290" text-anchor="middle" fill="#9a9a9a" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="13">无损单流 Chat/Code (0% 损失)</text>
+  <text x="206" y="311" text-anchor="middle" fill="#6d6d6d" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11.5">有损开关达 95.9 / 179.6 (KL≤0.042)</text>
 
-  <text x="509" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="40" font-weight="700">471 / 565</text>
-  <text x="509" y="298" text-anchor="middle" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">无损并发 distinct / copies (tok/s)</text>
+  <text x="509" y="262" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="38" font-weight="700">476 / 565</text>
+  <text x="509" y="290" text-anchor="middle" fill="#9a9a9a" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="13">无损并发 distinct/copies (0% 损失)</text>
+  <text x="509" y="311" text-anchor="middle" fill="#6d6d6d" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11.5">有损 OEA 达 551 / 638 (KL≤0.009)</text>
 
-  <text x="785" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="40" font-weight="700">1M · 64</text>
-  <text x="785" y="298" text-anchor="middle" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">最大上下文 · 最大并发槽位</text>
+  <text x="785" y="262" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="38" font-weight="700">1M · 64</text>
+  <text x="785" y="290" text-anchor="middle" fill="#9a9a9a" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="13">最大上下文 · 最大并发槽位</text>
+  <text x="785" y="311" text-anchor="middle" fill="#6d6d6d" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11.5">双轨 200G 直连 · 11.95 µs AR</text>
 
-  <text x="1064" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', monospace" font-size="40" font-weight="700">11.3k</text>
-  <text x="1064" y="298" text-anchor="middle" fill="#888888" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.5">80K 冷 Prefill (tok/s)</text>
+  <text x="1068" y="262" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="38" font-weight="700">11.3k</text>
+  <text x="1068" y="290" text-anchor="middle" fill="#9a9a9a" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="13">无损 80K 冷 Prefill (0% 损失)</text>
+  <text x="1068" y="311" text-anchor="middle" fill="#6d6d6d" font-family="'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="11.5">有损 BF16-RS 达 12.4k (KL=0.009)</text>
 </svg>

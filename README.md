@@ -21,26 +21,27 @@
 <p align="center"><img src="assets/progress-decode.svg" alt="Commit-by-commit decode performance progression" width="100%"></p>
 <p align="center"><img src="assets/progress-prefill.svg" alt="Commit-by-commit prefill performance progression" width="100%"></p>
 
-以下全部在 4× NVIDIA DGX Spark 无交换机双轨 200G RoCE 直连环上，使用 [`tools/bench/bench.py`](tools/bench/bench.py)（512 输出 token、贪婪解码 `temperature=0`、关闭前缀缓存（prefix cache））测得：
+以下全部在 4× NVIDIA DGX Spark 无交换机双轨 200G RoCE 直连环上，使用 [`tools/bench/bench.py`](tools/bench/bench.py)（512 输出 token、贪婪解码 `temperature=0`、关闭前缀缓存（prefix cache））与 [`tools/bench/quality_eval.py`](tools/bench/quality_eval.py)（教师强制 Top-20 对数几率 KL 散度、40 道数学/代码/逻辑客观题、24K 长上下文 4 针检索）同台实测。**生产默认配置保持全部有损开关关闭（严格无损 `0%` 分布损失）**；有损档位仅在显式传入对应环境变量时激活：
 
-| 评测项 | TensorFold | NVFP4 初版（4 槽） | 原仓基线（交换机，含 `OEA`） | **本分支无损（`OEA=0`）** | 本分支可选有损（`OEA=4,12,9`） |
-|---|---:|---:|---:|---:|---:|
-| **单用户 Chat（`c1`）** | — | 84.5 tok/s | 84.0 tok/s | **86.6 tok/s** | 86.6 tok/s |
-| **单用户 Code（`c1`）** | — | 112.0 tok/s | 147.0 tok/s | **153.0 tok/s** | 153.0 tok/s |
-| **4 路并发（`distinct 4`）** | — | 141.1 tok/s | — | **213.5 tok/s** | 237.1 tok/s |
-| **16 路并发（`distinct 16`）** | — | — | 413 tok/s | **366.8 tok/s** | 415.5 tok/s |
-| **32 路并发（`distinct 32`）** | — | — | — | **431.5 tok/s** | 496.0 tok/s |
-| **48 路并发（`distinct 48`）** | — | — | — | **464.9 tok/s** | **537.5 tok/s** |
-| **64 路并发（`distinct 64`）** | — | — | — | **471.1 tok/s** | 530.8 tok/s |
-| **16 路并发（`copies 16`）** | — | — | 441 tok/s | **434.7 tok/s** | 460.9 tok/s |
-| **32 路并发（`copies 32`）** | — | — | — | **554.9 tok/s** | 604.5 tok/s |
-| **48–64 路并发（`copies 48 / 64`）** | — | — | — | **565.2 / 564.4 tok/s** | **— / 637.5 tok/s** |
-| **冷 Prefill（预填充，56K–80K）** | 4,365 tok/s | 10,313–10,528 tok/s | 10,800 tok/s | **11,227–11,303 tok/s** | 11,227–11,303 tok/s |
-| **10 KB BF16 All-Reduce（全归约）** | — | 11.95 µs | 9.9 / 12.3 µs | **11.95 µs** | 11.95 µs |
-| **6-row DSpark 验证步** | — | 34.8–35.9 ms | 34.8 ms | **32.85–33.70 ms** | 32.85–33.70 ms |
-| **单节点权重 / 上下文 / 最大槽位** | ~90 GiB | 76.34 GiB / 256K / 4 | 72.38 GiB / 1M / 16 | **72.38 GiB / 1M / 64** | 72.38 GiB / 1M / 64 |
+| 评测项 | TensorFold | NVFP4 初版（4 槽无损） | 原仓基线（交换机，含 `OEA`） | **本分支默认无损（`0%` 损失）** | 可选低损甜点档（显式开关） | 可选高吞吐档（显式开关） |
+|---|---:|---:|---:|---:|---:|---:|
+| **单用户 Chat（`c1`）** | — | 84.5 tok/s | 84.0 tok/s | **84.8 tok/s**（16槽 c1-3: `86.6`） | **86.8 tok/s**（`PRUNE=5,0.92`） | **95.9 tok/s**（`PRUNE=3,0.78`） |
+| **单用户 Code（`c1`）** | — | 112.0 tok/s | 147.0 tok/s | **150.4 tok/s**（全开 `148.3` / 16槽 `153.0`） | **157.6 tok/s**（`PRUNE=5,0.92`） | **179.6 tok/s**（峰值 `199.7`，`PRUNE=3,0.78`） |
+| **2 / 4 路并发（`distinct 2 / 4`）** | — | — / 141.1 tok/s | — | **186.5 / 212.9 tok/s** | — / **237.4 tok/s**（`OEA=4,12,9`） | — / **274.2 tok/s**（`PRUNE=3,0.78`） |
+| **8 / 16 路并发（`distinct 8 / 16`）** | — | — | — / 413 tok/s | **290.5 / 360.9 tok/s**（`366.8` @ 64槽） | — / **407.1 tok/s**（`OEA=4,12,9`） | — / **440.1 tok/s**（`PRUNE=3,0.78`） |
+| **32 / 48 路并发（`distinct 32 / 48`）** | — | — | — | **431.5 / 476.4 tok/s** | 496.0 / **533.8 tok/s**（`OEA=4,12,9`） | — / **551.2 tok/s**（`OEA=3,10,6`） |
+| **64 路独立并发（`distinct 64`）** | — | — | — | **471.1 tok/s** | **530.8 tok/s**（`OEA=4,12,9`） | — |
+| **48–64 路重复（`copies 48 / 64`）** | — | — | 441 tok/s（16路） | **565.2 / 564.4 tok/s** | — / **637.5 tok/s**（`OEA=4,12,9`） | — |
+| **冷 Prefill（56.3K / 80.4K）** | 4,365 tok/s | 10,313 / 10,528 tok/s | 10,800 tok/s | **11,174–11,227 / 11,225–11,303 tok/s** | **12,153 / 12,242 tok/s**（`PF_RS_BF16=1`） | **12,375 / 12,437 tok/s**（`+ACOMB=20,DOWN_CS=1`） |
+| **10 KB BF16 All-Reduce / 验证步（6 行）** | — | 11.95 µs / 34.8 ms | 9.9–12.3 µs / 34.8 ms | **11.95 µs / 32.36 ms** | 11.95 µs / **29.57 ms** | 11.95 µs / **25.27 ms** |
+| **单节点权重 / 上下文 / 最大槽位** | ~90 GiB | 76.34 GiB / 256K / 4 | 72.38 GiB / 1M / 16 | **72.38 GiB / 1M / 64** | 72.38 GiB / 1M / 64 | 72.38 GiB / 1M / 64 |
+| **定量分布散度（`PF_KL / DEC_KL`，nats）** | — | `0 / 0` | 未公开（默认开 `OEA`） | **`0.00000 / 0.00000`（无损 `0%`）** | 解码 `0.00597`（`OEA`: `0.00642`）；预填充 `0.00920` | 解码 `0.04186`（`OEA=3,10,6`: `0.00882`）；预填充 `0.00920` |
+| **首选词元一致率（`Top-1`）** | — | `100.0%` | — | **`100.0%`** | 解码 `95.6%`（`OEA`: `97.5%`）；预填充 `98.8%` | 解码 `90.7%`（`OEA`: `94.2%`）；预填充 `98.8%` |
+| **40 题客观准确率 / 24K NIAH 检索** | — | — | — | **`33/40 (82.5%)` / `4/4 (100%)`** | `PRUNE=5,0.92`: **`33/40 (0掉点)`** / **`4/4`** | `PRUNE=3,0.78` & `PF_RS_BF16`: `31/40 (-5.0pt)` / **`4/4`** |
 
-> 表注：原仓 v2.8 默认启用了有损重路由 `DSGB10_OEA=4,12,9`；本表严格剥离无损自然路由（`OEA=0`）与显式有损 `OEA=4,12,9`。在 `OEA=0` 无损条件下，16 槽 `Wide64` 基线为 `distinct 16 = 348.9` / `copies 16 = 412.3 tok/s`，启用本分支 `Wide128` 与 32–64 槽位扩容后纯无损并发升至 `471.1 / 565.2 tok/s`（`+35.0% / +37.1%`）；冷 Prefill 开启无损 `DSGB10_PF_ACOMB=10` 与 `DSGB10_PF_OVERLAP=7` 后达 11,227–11,303 tok/s（同集群 TensorFold 的 2.59×），服务冷启动耗时 12–13 s。
+> 表注：
+> 1. **无损与有损严格隔离**：原仓 v2.8 默认启用了有损重路由 `DSGB10_OEA=4,12,9`；本分支将 `DSGB10_MOE_PRUNE`、`DSGB10_OEA` 与 `DSGB10_PF_RS_BF16` 全部置为默认关闭。无损列下的 `--draft-blocks4`、`DSGB10_CERT_BATCH=1`、`DSGB10_WIDE=128`、`DSGB10_PF_ACOMB=10`、`DSGB10_PF_OVERLAP=7` 经 `quality_eval.py` 实测 `TF_KL = 0.00000 nats`、`40/40` 序列逐字一致；
+> 2. **多流单用户速度的物理带宽成因**：在无损 `distinct 4`（总吞吐 `212.9 tok/s`，折合每用户 `53.2 tok/s`）下，4 个独立会话每层激活的唯一专家并集由单流的 `~23` 个扩大至 `~58` 个（每步路由专家权重读取量由 `3.85 GiB` 增至 `~9.7 GiB`），受限于 GB10 单卡 LPDDR5X 有效带宽上限（`~246–252 GB/s`）；显式启用 `DSGB10_MOE_PRUNE=3,0.78,2,37,1` 缩减专家读取量后，`distinct 4` 升至 `274.2 tok/s`（每用户 `68.6 tok/s`，`+28.8%`）。
 
 ---
 
@@ -67,8 +68,8 @@ flowchart TD
 
 1. **基于 `ibverbs` 与 CPU Proxy（代理线程）的环形集合通信**：单步 Decode（解码）包含 80 次 10 KB 级 All-Reduce。引擎绕过 NCCL，使用 RC QP（可靠连接队列对）与常驻 CPU Proxy 进行邻接转发，本集群实测 10 KB BF16 All-Reduce 延迟为 11.95 µs（80 次累计约 0.96 ms/步），100 万次随机校验错误字数为 0。
 2. **面向 235 GB/s 带宽上限的权重排布与压缩**：权重离线转为与核函数访存模式对齐的分块内存布局（tiled layout，按张量类型记为 `L1/L2/L3/L4`），对 MoE（混合专家模型）缩放因子采用 1-bit `scale_code`（缩放因子编码）无损压缩，对 LM Head（语言模型输出头）指数位做压缩编码，并利用辅助流在通信间隙执行 L2 预取。
-3. **CED（因果编码-解码）预填充路径**：前 20 层编码器处理完整输入，后 20 层解码器仅对末尾 128 个 token 回放 SWA（滑动窗口注意力）窗口，结合序列并行（sequence parallelism）与本分支新增的两项可选无损优化（`DSGB10_PF_ACOMB=10` 片上原子累加 + `DSGB10_PF_OVERLAP=7` 双流通信-计算重叠），本集群 56K–80K token 冷 Prefill 实测吞吐达 11,227–11,303 tok/s（较原基线累计提速 4.0%–4.9%）。
-4. **DSpark 推测解码（speculative decoding）与 Wide128（宽步执行）**：单流场景依赖模型自带的 3 层 DSpark 草稿头单步验证多个 token；多流场景下，支持最多 64 个并发会话槽位（`4×1M + 60×128K`）与单趟 64 会话草稿生成，当单步合并行数达到 17–128 行时切换至 Tensor Core GEMM（通用矩阵乘法，`moe_prefill`），在严格保持自然 Top-6 路由（`OEA=0`）条件下分摊稠密权重与专家并集带宽。
+3. **CED（因果编码-解码）预填充路径**：前 20 层编码器处理完整输入，后 20 层解码器仅对末尾 128 个 token 回放 SWA（滑动窗口注意力）窗口。结合序列并行（sequence parallelism）与本分支新增的无损优化（`DSGB10_PF_ACOMB=10` 片上原子累加 + `DSGB10_PF_OVERLAP=7` 双流通信-计算重叠），56K–80K token 冷 Prefill 无损吞吐达 11,174–11,303 tok/s（`PF_KL = 0`）；若显式启用半精度归约开关 `DSGB10_PF_RS_BF16=1`（配合 `ACOMB=20 + DOWN_CS=1`），吞吐进一步升至 12,375–12,437 tok/s（`PF_KL = 0.0092 nats`，`24K NIAH = 4/4`）。
+4. **DSpark 推测解码（speculative decoding）、选择性四比特草稿与 Wide128（宽步执行）**：单流与小并发场景下通过 `--draft-blocks4`（仅将 DSpark 10 个大尺寸稠密投影转为 MXFP4，保护 `wq_a/wkv/shared` 为精确 FP8）与零额外显存开销的内联二路条件词头 `DSGB10_CERT_BATCH=1` 压缩单步延迟；多流场景支持最多 64 个并发槽位（`4×1M + 60×128K`）与 `Wide128` Tensor Core 路径，默认严格保持自然 Top-6 路由（`0%` 损失），并按需提供显式有损杠杆 `DSGB10_MOE_PRUNE` 与 `DSGB10_OEA`。
 
 ---
 
@@ -81,7 +82,10 @@ flowchart TD
 | [报告 01](reports/01-nvfp4-mxfp4-folding.md) | NVFP4 权重 Scale 分布分析与无损折叠为原生 MXFP4 | 权重格式 / 带宽 | 全量 46,080 张量（169.87 亿块）0 例外折叠，每节点省 3.96 GiB 并激活 97.97% 1-bit `scale_code` |
 | [报告 02](reports/02-prefill-fused-acomb.md) | Prefill FFN `moe_down` 片上原子累加与 `combine-RS` 融合（`DSGB10_PF_ACOMB`） | 无损系统架构 | 单机 `M=8192` 降耗 31.6%（`rel_L2=3.04e-10`），4 节点端到端 12K 贪心 100% 一致、80K 冷预填充达 10,989 tok/s |
 | [报告 03](reports/03-prefill-comm-overlap.md) | 基于 `nsys` 剖面的 Prefill 双流通信-计算重叠与 `scale_code` 扩展（`DSGB10_PF_OVERLAP`） | 无损系统架构 | 消除 `allgather/alltoall` 25% 自拷贝并三段重叠计算，单机 4,194 万元素 0 比特差异，80K 冷预填充达 11,303 tok/s |
-| [报告 04](reports/04-wide128-slots64-decode.md) | 多用户并发解码无损扩容与 `Wide128` 宽步执行架构（`--slots <= 64` / `DSGB10_WIDE=128`） | 无损系统架构 | 扩容至 64 槽位与 128 行宽步并剥离有损 `OEA`，超 2,050 万项断言 0 失败，纯无损并发达 471.1 / 565.2 tok/s（开有损 `OEA` 达 537.5 / 637.5 tok/s） |
+| [报告 04](reports/04-wide128-slots64-decode.md) | 多用户并发解码无损扩容与 `Wide128` 宽步执行架构（`--slots <= 64` / `DSGB10_WIDE=128`） | 无损系统架构 | 扩容至 64 槽位与 128 行宽步并剥离有损 `OEA`，超 2,050 万项断言 0 失败，纯无损并发达 471.1 / 565.2 tok/s（`0%` 损失） |
+| [报告 05](reports/05-lossless-c1-and-small-batch-decode.md) | 单流与小并发无损解码加速、草稿块四比特化及带宽渐近线（`--draft-blocks4` / `DSGB10_CERT_BATCH`） | 无损系统架构 + 评测 | 选择性 MXFP4 草稿块 + 0 显存增量内联 `CERT_BATCH` + `/v1` `logprobs`；确定性单流 `+1.5%`、`Code c=1` `+1.5%–2.9%`、`distinct 2/4` `+2.0% / +1.4%`（`TF_KL=0.00000`） |
+| [报告 06](reports/06-optin-lossy-decode-pareto.md) | 显式开关控制的有损解码优化与“速度—损失”帕累托边界（`DSGB10_MOE_PRUNE` / `DSGB10_OEA`） | 可选有损解码帕累托 | 保守裁剪 `5,0.92` 保持 `33/40` 零掉点（`KL=0.006`，`Code c=1 157.6`）；激进档 `3,0.78` 达 `Chat 95.9 / Code 179.6 / 4路 274.2 tok/s`（`KL=0.042, -5pt`）；`OEA=3,10,6` 使 48 路达 `551.2 tok/s`（`KL=0.0088`） |
+| [报告 07](reports/07-optin-lossy-prefill-bf16-rs.md) | 显式开关控制的有损 Prefill 半精度归约散播与关键路径翻转（`DSGB10_PF_RS_BF16`） | 可选有损预填充 | FFN 跨网载荷由 `160 -> 80 MiB/层` 并解锁 `ACOMB=20 + DOWN_CS=1`；56.3K / 80.4K 冷预填充升至 `12,375 / 12,437 tok/s`（`+10.8%`，`PF_KL=0.0092`，`24K NIAH=4/4`） |
 
 ### 3.1 权重 Scale 分布分析与 NVFP4 → MXFP4 折叠
 
@@ -207,7 +211,36 @@ flowchart TD
 
 - **64 位控制字与单趟宽草稿器**：将采样广播报文头中的 32 位 `ctl` 升级为 `uint64_t ctl` + 独立 `uint32_t pause`（复用已有 16 字节 `uint4` 报文头，0 额外 RDMA 字节，消除 `slot >= 31` 移位冲突）；将单趟草稿器 `Draft::draft_batch_wide` 按运行期 `sp.bents` 动态扩容至支持 64 会话（最多 448 草稿行），超 `4 MiB` 载荷自动切换流水线 `allreduce_bulk_f32_bf16`。
 - **L1 友好的 128 行编码 LM Head 与行组核函数**：对 `M > 64` 行的编码 LM Head（`gemv_bf16_norm_rows`）及 `WIDE_EXACT` 行组核函数采用 `<= 64` 行 `MT = 2` 分块执行，避免 `1.25 MiB` 激活工作集溢出单 SM L1 缓存，单卡 `M = 128` 耗时由单趟 `7.375 ms` 降至 **`2.877 ms`（`0` 比特差异）**。
-- **无损批不变性与四节点实测**：[`test_wide128.cu`](ds41f-4xgx10-switchless/engine/kernels/tests/test_wide128.cu)、`spec_batch_test` 与 `coll_tests` 累计超 `2,050` 万项检查全部 `0` 失败；四节点在无损 `OEA=0` 下将 `distinct` 峰值由 16 槽位 `348.9 tok/s` 提升至 **`471.1 tok/s`（`+35.0%`）**，`copies` 峰值由 `412.3 tok/s` 提升至 **`565.2 tok/s`（`+37.1%`）**；若显式开启有损 `DSGB10_OEA=4,12,9`，则进一步达 **`537.5 / 637.5 tok/s`**。详见 [实验报告 04](reports/04-wide128-slots64-decode.md)。
+- **无损批不变性与四节点实测**：[`test_wide128.cu`](ds41f-4xgx10-switchless/engine/kernels/tests/test_wide128.cu)、`spec_batch_test` 与 `coll_tests` 累计超 `2,050` 万项检查全部 `0` 失败；四节点在无损 `OEA=0` 下将 `distinct` 峰值由 16 槽位 `348.9 tok/s` 提升至 **`471.1–476.4 tok/s`**，`copies` 峰值由 `412.3 tok/s` 提升至 **`565.2 tok/s`（`+37.1%`）**。详见 [实验报告 04](reports/04-wide128-slots64-decode.md)。
+
+---
+
+### 3.8 单流与小并发无损加速及物理带宽渐近线（`--draft-blocks4` / `DSGB10_CERT_BATCH=1`）
+
+四节点单流 `nsys` 剖析表明，`R = 6` 验证步（`35.15 ms`）中主模型 40 层路由专家与稠密投影已占总步长的 **`87.3%`**（单卡 LPDDR5X 有效带宽达 `209–246 GB/s`），主机端图重放间隔仅 `4.5 µs`（`0.01%`）。围绕剩余草稿投影与小并发窄步词头开销，本分支新增两项默认关闭的严格无损优化与定量损失评测框架（详见 [实验报告 05](reports/05-lossless-c1-and-small-batch-decode.md)）：
+
+- **选择性草稿块四比特化（`--draft-blocks4`）**：保留敏感小矩阵 `wq_a`、`wkv` 与 3 层 `shared_experts` 为精确 FP8，仅将 `main_proj` 与 `wq_b/wo_a/wo_b` 共 10 个稠密投影转为 MXFP4（`114.4 -> 57.2 MB/rank`），单卡核函数提速 `1.22×–1.40×`（[`test_fp4blocks.cu`](ds41f-4xgx10-switchless/engine/dspark/tests/test_fp4blocks.cu) `933,888` 元素 `0 ULP`），主模型目标分布保持 **`0%` 损失**；
+- **零显存增量内联批精确词头（`DSGB10_CERT_BATCH=1`）**：不在 `spec_batch_graph` 中复制 16 份 40 层图体（省去 `+0.48 GiB/rank` 图显存），仅在 `1..16` 行图体末尾嵌入二路条件开关节点（`cudaGraphCondTypeSwitch`），贪婪采样且未请求 `top_logprobs` 时自动剪除约 `97%` 词表块；同时在 [`dsfront`](ds41f-4xgx10-switchless/frontend/src/server.rs) 中补齐 OpenAI `/v1/chat/completions` 的 `logprobs` / `top_logprobs`（`<= 20`）透传；
+- **四节点零损失实测**：收紧草稿侧流预取预算 `d:d0=25,da=25,db=42,dh=25` 后，确定性 `--mode decode` 升至 `122.70 tok/s`（`+1.5%`，512 词元哈希恒等），48 槽同台 12 轮配对 `Code c=1` 由 `146.1` 升至 `148.3–150.4 tok/s`（`+1.5%–2.9%`），`distinct 2 / 4 / 8` 升至 `186.5 / 212.9 / 290.5 tok/s`；[`quality_eval.py`](tools/bench/quality_eval.py) 实测 `TF_KL = 0.00000 nats`、`Top-1 = 100.0%`、`33/40` 客观题与 `40/40` 全文逐字一致。
+
+---
+
+### 3.9 显式开关控制的有损解码帕累托边界（`DSGB10_MOE_PRUNE` / `DSGB10_OEA`）
+
+为突破无损路由下的专家权重读取带宽上限，本分支在严格保持默认关闭的前提下实现了单流/全并发通用的自适应概率质量裁剪开关 `DSGB10_MOE_PRUNE=Kmax,mass[,lmin,lmax[,renorm]]`（仅作用于解码步指定层，预填充保持完整 Top-6），并与多会话专家复用开关 `DSGB10_OEA=K0,KP,MINROWS` 联合测绘了完整的“速度—损失”帕累托边界（[`test_moe_prune.cu`](ds41f-4xgx10-switchless/engine/kernels/tests/test_moe_prune.cu) 跨核 `0` 比特差异，详见 [实验报告 06](reports/06-optin-lossy-decode-pareto.md)）：
+
+- **保守低损甜点档（`DSGB10_MOE_PRUNE=5,0.92,2,37,1`）**：解码步 `DEC_KL = 0.00597 nats`（`PF_KL = 0`）、`Top-1 = 95.6%`，**40 题数学/代码/逻辑准确率保持 `33/40 (82.5%，零掉点)`**、`24K NIAH = 4/4`，同时单流 `Chat / Code c=1` 升至 `86.8 / 157.6 tok/s`（确定性单流 `+12.9%`），`distinct 4 / 16` 升至 `225.4 / 382.9 tok/s`；
+- **激进高吞吐档（`DSGB10_MOE_PRUNE=3,0.78,2,37,1`）**：单流 `Chat / Code c=1` 跃升至 **`95.9 / 179.6 tok/s`**（单轮峰值 `199.7`），`distinct 4 / 16` 升至 **`274.2 / 440.1 tok/s`**（4 路单用户速度提升 **`+28.8%`**），代价是 `DEC_KL = 0.04186 nats`、40 题准确率降至 `31/40 (-5.0pt)`（`24K NIAH` 仍保持 `4/4`）；
+- **多租户宽批专家复用（`DSGB10_OEA`）**：`OEA=4,12,9` 与 `OEA=3,10,6` 在单流下完全不触发（`0%` 单流损失），批内纯净散度仅 `DEC_KL = 0.00642 / 0.00882 nats`（`Top-1 = 97.5% / 94.2%`），将 48 路独立并发总吞吐由无损 `476.4 tok/s` 分别推升至 **`533.8 / 551.2 tok/s`**（`copies 64` 达 `637.5 tok/s`）。
+
+---
+
+### 3.10 显式开关控制的有损 Prefill 半精度归约散播（`DSGB10_PF_RS_BF16=1`）
+
+报告 03 指出，`M = 8192` 编码器块中每层 `160 MiB` FP32 `Reduce-Scatter`（`8.25–10.59 ms`）饱和了无交换机双轨 RoCE 环的存储转发带宽，不仅暴露 `4.15 ms/层` 等待，还掩盖了主流 `k_moe_down_g` 上的片上优化。本分支新增默认关闭的半精度归约开关 `DSGB10_PF_RS_BF16=1`（线上传输减半为 `80 MiB/层` BF16，接收端经 `comm::sum8_bf16` 在 FP32 寄存器中累加并配合 `128 B` `discard.global.L2`，`coll_tests` `796` 项断言 `0` 失败，详见 [实验报告 07](reports/07-optin-lossy-prefill-bf16-rs.md)）：
+
+- **关键路径翻转与算子协同**：单开 `DSGB10_PF_RS_BF16=1` 使 80.4K 冷预填充由 `11,224.9` 升至 `12,242.4 tok/s`（`+9.1%`）；通信退居次席后，原本被 `rs_join` 屏障吸收的无损 `DSGB10_PF_ACOMB=20`（`8.39 MiB` 切片驻留 L2）与 `DSGB10_PF_DOWN_CS=1`（1-bit `scale_code`）立即释放协同收益，在不增加任何额外精度损失的前提下将 56.3K / 80.4K 冷预填充进一步推升至 **`12,374.8 / 12,437.3 tok/s`**（`+10.7% / +10.8%`，纯 `layers 0-19` 编码吞吐达 **`12,640.5 tok/s`**，达同集群 TensorFold 的 `2.85×`）；
+- **定量损失表现**：`PF_KL = 0.00920 nats`、下游解码步传播散度 `DEC_KL = 0.00529 nats`、`Top-1 = 98.8%`、`24K NIAH = 4/4 (100%)`、12K 长上下文贪婪 51 词元序列 SHA-256（`a81073e6154f9522`）与无损基线逐字符一致；竞赛数学/逻辑短题准确率为 `31/40 (-5.0pt)`。
 
 ---
 
@@ -226,11 +259,14 @@ cd ds41f-4xgx10-switchless
 cmake -S engine -B engine/build
 cmake --build engine/build -j4
 
-# 可选：运行 NVFP4 MoE、Prefill ACOMB 与 Wide128 无损等价性单元测试
-cmake --build engine/build --target test_nvfp4_moe test_acomb test_wide128 -j4
+# 可选：运行全部算子与集合通信精度单元测试
+cmake --build engine/build --target test_nvfp4_moe test_acomb test_wide128 test_fp4blocks test_moe_prune coll_tests -j4
 ./engine/build/kernels/test_nvfp4_moe
 ./engine/build/kernels/test_acomb
 ./engine/build/kernels/test_wide128
+./engine/build/dspark/test_fp4blocks
+./engine/build/kernels/test_moe_prune
+./engine/build/comm/coll_tests
 
 # 编译 Rust OpenAI 兼容前端 dsfront
 (cd frontend && cargo build --release -j4)
@@ -306,8 +342,8 @@ engine/server/ring.sh engine/comm/run4.sh engine/build/comm/ring_test
 # 2) 生成 API Key（权限必须 600）
 (umask 077; openssl rand -hex 24 > "$BASE/api-key")
 
-# 3) 启动推理服务（以下为严格无损推荐配置：48 槽位 + Wide128，保留满额 12 GiB 会话缓存；无交换机直连环不要加 DSGB10_RING_DIRECT / DSGB10_RING_RSBAL）
-#    如需最高 64 并发槽位，改设 --slots 64；如需开启有损专家重路由换取更高吞吐，显式追加 --setenv DSGB10_OEA=4,12,9
+# 3) 启动推理服务（以下为生产推荐的严格无损配置：0% 分布损失，48 槽位 + Wide128 + 草稿块四比特 + 批精确词头）
+#    注意：无交换机直连环不要加 DSGB10_RING_DIRECT / DSGB10_RING_RSBAL；所有有损开关默认关闭
 DSGB10_ADDR="127.0.0.1" \
 DSGB10_PORT=18893 \
 DSGB10_KEY_FILE="$BASE/api-key" \
@@ -315,11 +351,11 @@ DSGB10_ENGINE_ARGS="--max-ctx 1048576 --slots 48 --big-slots 4 \
   --setenv DSGB10_BUDGET=1 \
   --setenv DSGB10_DRAFT1=6 --setenv DSGB10_WIDE=128 \
   --setenv DSGB10_WIDE_COST=24,2.2,57,1.1 \
-  --draft-head4 --draft-markov8 --setenv DSGB10_HEAD4_C1=1 \
+  --draft-head4 --draft-markov8 --draft-blocks4 --setenv DSGB10_HEAD4_C1=1 \
   --setenv DSGB10_CF_MLP=$BASE/cfmlp_cml.bin --setenv DSGB10_CF_ALPHA=1.0 \
-  --setenv DSGB10_CERT=1 \
+  --setenv DSGB10_CERT=1 --setenv DSGB10_CERT_BATCH=1 \
   --setenv DSGB10_WIDE_SH=1 --setenv DSGB10_WIDE_AR=2 \
-  --setenv DSGB10_L2PF=d:d0=50,da=40,db=60,dh=35/c2:plan=wqa+wqb+woa+wob+gate+sh13+sh2,u1=wob,u2=wob,u3=wob,u4=sh2,w1=110,w2=50,w3=20,w3i=40,w4=60 \
+  --setenv DSGB10_L2PF=d:d0=25,da=25,db=42,dh=25/c2:plan=wqa+wqb+woa+wob+gate+sh13+sh2,u1=wob,u2=wob,u3=wob,u4=sh2,w1=110,w2=50,w3=20,w3i=40,w4=60 \
   --setenv DSGB10_PF_TUNE=hc,small,down --setenv DSGB10_PF_ACOMB=10 --setenv DSGB10_PF_OVERLAP=7 \
   --setenv DSGB10_DRAFT_MAX=7 --setenv DSGB10_DRAFT_DYN=5 \
   --setenv DSGB10_REUSE_EXACT=1 --setenv DSGB10_HEADG=2 \
@@ -332,12 +368,23 @@ DSGB10_ENGINE_ARGS="--max-ctx 1048576 --slots 48 --big-slots 4 \
 DSGB10_FRONT_ARGS="--tokenizer $CKPT/tokenizer.json --encoding 1017 --model-name DeepSeek-V4.1-Flash-1017 --prediction" \
   engine/server/service.sh start
 
-# 4) 官方同口径压测
+# 4) 吞吐压测与定量损失基准校验
 DSGB10_KEY_FILE="$BASE/api-key" DSGB10_MODEL="DeepSeek-V4.1-Flash-1017" \
-  python3 ../tools/bench/bench.py http://127.0.0.1:18893/v1/chat/completions c1 9
+  python3 ../tools/bench/bench.py http://127.0.0.1:18893/v1/chat/completions c1 12
 DSGB10_KEY_FILE="$BASE/api-key" DSGB10_MODEL="DeepSeek-V4.1-Flash-1017" \
   python3 ../tools/bench/bench.py http://127.0.0.1:18893/v1/chat/completions distinct 48
+DSGB10_KEY_FILE="$BASE/api-key" DSGB10_MODEL="DeepSeek-V4.1-Flash-1017" \
+  python3 ../tools/bench/quality_eval.py http://127.0.0.1:18893/v1/chat/completions ref /tmp/qeval_ref.json
 ```
+
+#### 可选有损加速开关速查表（默认均关闭，按需显式追加至 `DSGB10_ENGINE_ARGS`）
+
+| 适用阶段与目标场景 | 显式追加参数 | 实测速度收益 | 定量损失表现（对比无损基线） |
+|---|---|---|---|
+| **单流/并发低损甜点** | `--setenv DSGB10_MOE_PRUNE=5,0.92,2,37,1` | `Code c=1`: `157.6`（`+6.3%`），`--mode decode`: `+12.9%` | `DEC_KL=0.0060 nats`，**`33/40` 客观题零掉点**，`NIAH 4/4` |
+| **单流/小并发高吞吐** | `--setenv DSGB10_MOE_PRUNE=3,0.78,2,37,1` | `Chat/Code c=1`: `95.9 / 179.6`，`distinct 4`: `274.2`（`+28.8%`） | `DEC_KL=0.0419 nats`，`Top-1=90.7%`，`31/40 (-5pt)`，`NIAH 4/4` |
+| **多租户高并发复用** | `--setenv DSGB10_OEA=4,12,9`（或 `3,10,6`） | 单流不变；`distinct 48`: `533.8`（或 `551.2`），`copies 64`: `637.5` | 单流 `0%` 损失；批内 `DEC_KL=0.0064`（或 `0.0088`），`NIAH 4/4` |
+| **超长上下文快速 Prefill** | `--setenv DSGB10_PF_RS_BF16=1 --setenv DSGB10_PF_ACOMB=20 --setenv DSGB10_PF_DOWN_CS=1` | 56.3K / 80.4K 冷预填充：`12,375 / 12,437 tok/s`（`+10.8%`） | `PF_KL=0.0092 nats`，`Top-1=98.8%`，`31/40 (-5pt)`，`NIAH 4/4` |
 
 ---
 
@@ -346,7 +393,7 @@ DSGB10_KEY_FILE="$BASE/api-key" DSGB10_MODEL="DeepSeek-V4.1-Flash-1017" \
 - **底层引擎、RoCE 环、核心核函数与草稿框架**：Andy Shu / [blaesus/dsgx10](https://github.com/blaesus/dsgx10)（MIT）
 - **多用户并发、1M 上下文、Wide64 宽步与 Stack4/v2 优化**：Pico / [Picom-code/pico-dgx-ds4](https://github.com/Picom-code/pico-dgx-ds4)（MIT）
 - **模型、DSpark 架构与多模态 PR**：DeepSeek、MiaAI-Lab
-- **本分支新增工作**：NVFP4 `Layout::L4` 转换/校验器、`sm_121a` 原生 NVFP4 MoE 内核与单元测试、MXFP4 Engram 适配、Safetensors Overlay 机制、`dsw_fold_mxfp4` 零损折叠工具、无损 Prefill `DSGB10_PF_ACOMB` 原子累加与 `DSGB10_PF_OVERLAP` 双流重叠路径、无损 `Wide128` 与 64 并发槽位解码扩容，以及 4× DGX Spark 无交换机双轨 `/31` 环实测调优与实验报告（[`reports/`](reports/README.md)）。
+- **本分支新增工作**：NVFP4 `Layout::L4` 转换/校验器、`sm_121a` 原生 NVFP4 MoE 内核与单元测试、MXFP4 Engram 适配、Safetensors Overlay 机制、`dsw_fold_mxfp4` 零损折叠工具、无损 Prefill `DSGB10_PF_ACOMB` 原子累加与 `DSGB10_PF_OVERLAP` 双流重叠路径、无损 `Wide128` 与 64 并发槽位解码扩容、选择性草稿块四比特化 `--draft-blocks4` 与内联批精确词头 `DSGB10_CERT_BATCH=1`、`/v1/chat/completions` `logprobs` 透传与 `quality_eval.py` 定量损失套件、显式开关控制的可选有损解码裁剪 `DSGB10_MOE_PRUNE` 与预填充半精度归约 `DSGB10_PF_RS_BF16`，以及 4× DGX Spark 无交换机双轨 `/31` 环实测调优与系列实验报告（[`reports/`](reports/README.md)）。
 
 本项目继续沿用 MIT 协议（详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)），不包含任何模型权重。
 

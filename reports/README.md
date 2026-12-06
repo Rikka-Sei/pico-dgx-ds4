@@ -1,23 +1,29 @@
 # 实验报告索引
 
-本目录记录本分支在 4× NVIDIA DGX Spark（GB10, `sm_121a`）无交换机双轨 200G RoCE 环上的架构分析、理论推导、无损等价证明与实测数据。
+本目录记录本分支在 4× NVIDIA DGX Spark（GB10, `sm_121a`）无交换机双轨 200G RoCE 环上的架构分析、理论推导、无损等价证明、显式开关有损帕累托曲线与实测数据。所有优化均遵循“先无损、后有损；有损策略必须置于默认关闭的显式开关之后，并同时标出定量损失与速度”的工程准则。
 
-<p align="center"><img src="../assets/progress-decode.svg" alt="Commit-by-commit decode performance progression" width="100%"></p>
-<p align="center"><img src="../assets/progress-prefill.svg" alt="Commit-by-commit prefill performance progression" width="100%"></p>
+<p align="center"><img src="../assets/progress-decode.svg" alt="Commit-by-commit decode performance and loss progression" width="100%"></p>
+<p align="center"><img src="../assets/progress-prefill.svg" alt="Commit-by-commit prefill performance and loss progression" width="100%"></p>
 
-| 编号 | 报告 | 类型 | 状态 | 核心结论 |
+| 编号 | 报告 | 类型 | 损失属性与开关状态 | 核心速度与损失结论 |
 |---|---|---|---|---|
-| 01 | [NVFP4 权重 Scale 分布分析与无损折叠为原生 MXFP4](01-nvfp4-mxfp4-folding.md) | 权重格式 / 带宽优化 | 已验证并合入 | 全量 46,080 张量（169.87 亿块）0 例外折叠，每节点省 3.96 GiB 显存并激活 97.97% 1-bit `scale_code` |
-| 02 | [Prefill FFN `moe_down` 片上原子累加与 `combine-RS` 融合（`DSGB10_PF_ACOMB`）](02-prefill-fused-acomb.md) | 无损系统架构优化 | 已验证并合入（默认关闭，可选开启） | 单机 `M=8192` 降耗 31.6%（`rel_L2=3.04e-10`），4 节点端到端 12K 贪心 100% 一致、80K 冷预填充达 10,989 tok/s |
-| 03 | [基于 `nsys` 单层剖面的 Prefill 无损通信-计算重叠流水（`DSGB10_PF_OVERLAP`）](03-prefill-comm-overlap.md) | 无损系统架构优化 | 已验证并合入（默认关闭，可选开启） | 消除 `allgather/alltoall` 25% 自拷贝并三段重叠计算，单机 4,194 万元素 0 比特差异，80K 冷预填充达 11,303 tok/s（累计 +4.1% ~ +4.9%） |
-| 04 | [多用户并发解码无损扩容与 `Wide128` 宽步执行架构（`--slots <= 64` / `DSGB10_WIDE=128`）](04-wide128-slots64-decode.md) | 无损系统架构优化 | 已验证并合入（默认关闭，可选开启） | 扩容至 64 槽位与 128 行宽步并剥离有损 `OEA`，超 2,050 万项断言 0 失败，纯无损并发升至 `471.1 / 565.2 tok/s`（开有损 `OEA` 达 `537.5 / 637.5 tok/s`） |
+| 01 | [NVFP4 权重 Scale 分布分析与无损折叠为原生 MXFP4](01-nvfp4-mxfp4-folding.md) | 权重格式 / 带宽 | **0% 损失（逐位精确）**，已合入 | 全量 46,080 张量（169.87 亿块）0 例外折叠，每节点省 3.96 GiB 显存并激活 97.97% 1-bit `scale_code` |
+| 02 | [Prefill FFN `moe_down` 片上原子累加与 `combine-RS` 融合（`DSGB10_PF_ACOMB`）](02-prefill-fused-acomb.md) | 无损预填充架构 | **0% 分布损失**（`rel_L2=3.04e-10`），默认关闭 | 单机 `M=8192` 降耗 31.6%，4 节点 12K 贪心序列 100% 一致、80K 冷预填充达 `10,989 tok/s` |
+| 03 | [基于 `nsys` 剖面的 Prefill 双流通信-计算重叠与 `scale_code` 扩展（`DSGB10_PF_OVERLAP`）](03-prefill-comm-overlap.md) | 无损预填充架构 | **0% 损失（`ACOMB=0` 时 0 bit diff）**，默认关闭 | 消除 `allgather/alltoall` 25% 自拷贝并三段重叠计算，80K 冷预填充达 `11,303 tok/s` |
+| 04 | [多用户并发解码无损扩容与 `Wide128` 宽步执行架构（`--slots <= 64` / `DSGB10_WIDE=128`）](04-wide128-slots64-decode.md) | 无损并发解码架构 | **0% 路由损失（`OEA=0`）**，默认关闭 | 扩容至 64 槽位与 128 行宽步，超 2,050 万项断言 0 失败，纯无损并发升至 `471.1 / 565.2 tok/s` |
+| 05 | [单流与小并发无损解码加速、草稿块四比特化及带宽渐近线（`--draft-blocks4` / `DSGB10_CERT_BATCH`）](05-lossless-c1-and-small-batch-decode.md) | 无损单流/小批解码 + 评测框架 | **0% 损失（`TF_KL=0.00000`, `33/40`, `NIAH 4/4`）**，默认关闭 | 选择性 MXFP4 草稿块 + 零额外图显存内联 `CERT_BATCH` + `/v1` `logprobs` 协议；确定性单流 `+1.5%`、`Code c=1` 达 `148.3–150.4`（`+1.5%–2.9%`）、`distinct 2/4` 达 `186.5 / 212.9 tok/s` |
+| 06 | [显式开关控制的有损解码优化与“速度—损失”帕累托边界（`DSGB10_MOE_PRUNE` / `DSGB10_OEA`）](06-optin-lossy-decode-pareto.md) | 可选有损解码帕累托 | **受控有损，默认关闭**（`DEC_KL = 0.0051–0.0419`） | 保守裁剪 `5,0.92` 实现 **`33/40` 零掉点**（`KL=0.006`，`Code c=1 157.6 tok/s`）；激进档 `3,0.78` 达 **`Chat 95.9 / Code 179.6 / 4路 274.2 tok/s`**（`KL=0.042, -5pt`）；`OEA=3,10,6` 使 48 路达 **`551.2 tok/s`**（`KL=0.0088`） |
+| 07 | [显式开关控制的有损 Prefill 半精度归约散播与关键路径翻转（`DSGB10_PF_RS_BF16`）](07-optin-lossy-prefill-bf16-rs.md) | 可选有损预填充架构 | **受控有损，默认关闭**（`PF_KL=0.0092`, `Top-1=98.8%`, `NIAH 4/4`） | FFN 跨网载荷由 `160 -> 80 MiB/层`，翻转关键路径并解锁 `ACOMB=20 + DOWN_CS=1`；56.3K / 80.4K 冷预填充达 **`12,375 / 12,437 tok/s`**（`+10.8%`，纯编码器 `12,641 tok/s`，12K 贪婪哈希逐字一致） |
 
-## 跨 Commit 实测演进台账
+## 跨 Commit 速度与定量损失演进台账
 
-| Commit | 里程碑说明 | 单用户 Chat (`c1`) | 单用户 Code (`c1`) | 无损并发峰值 `OEA=0` (`distinct / copies`) | 可选有损 `OEA=4,12,9` (`distinct / copies`) | 冷 Prefill (48K–56K / 80K–87K) |
-|---|---|---:|---:|---:|---:|---:|
-| `b5ae43e` | NVFP4 `Layout::L4` + `sm_121a` 原生内核（4 槽位） | 84.5 tok/s | 112.0 tok/s | 141.1 / — tok/s | — | 10,313 / 10,528 tok/s |
-| `8ed6cbf` | `dsw_fold_mxfp4` 无损折叠 + 16 槽位 / `Wide64` | 86.6 tok/s | 153.0 tok/s | 348.9 / 412.3 tok/s | 404.3 / 460.9 tok/s | 10,797 / 10,861 tok/s |
-| `889f693` | Prefill FFN 无损 `DSGB10_PF_ACOMB=10` 原子累加融合 | 86.6 tok/s | 153.0 tok/s | 348.9 / 412.3 tok/s | 404.3 / 460.9 tok/s | 10,957 / 10,989 tok/s |
-| `6c5a9ab` | Prefill 无损双流通信-计算重叠 `DSGB10_PF_OVERLAP=7` | 86.6 tok/s | 153.0 tok/s | 348.9 / 412.3 tok/s | 404.3 / 460.9 tok/s | **11,227 / 11,303 tok/s** |
-| `07bb74e` | 多用户并发无损扩容 `--slots <= 64` + `DSGB10_WIDE=128` | 86.6 tok/s | 153.0 tok/s | **471.1 / 565.2 tok/s** | **537.5 / 637.5 tok/s** | **11,227 / 11,303 tok/s** |
+| Commit | 里程碑说明 | 单流 `Chat / Code c=1`（无损） | 单流有损开关（`MOE_PRUNE`） | 4 路 / 48–64 路独立并发（无损 `OEA=0`） | 多流有损开关（`OEA` / `PRUNE`） | 冷 Prefill `56K / 80K`（无损 / 有损） | 定量损失标注（对比无损参考） |
+|---|---|---:|---:|---:|---:|---:|---|
+| `b5ae43e` | NVFP4 `Layout::L4` + `sm_121a` 原生内核（4 槽） | `84.5 / 112.0` | — | `141.1 / —` | — | `10,313 / 10,528` | **无损 `0%`**（`cos=1.000000`） |
+| `8ed6cbf` | `dsw_fold_mxfp4` 无损折叠 + 16 槽 / `Wide64` | `86.6 / 153.0` | — | `210.6 / 348.9 (16路)` | `237.1 / 404.3 (16路)` | `10,797 / 10,861` | 折叠 **无损 `0%`**（169.87 亿块 0 例外） |
+| `889f693` | Prefill 无损 `DSGB10_PF_ACOMB=10` 原子累加融合 | `86.6 / 153.0` | — | `210.6 / 348.9 (16路)` | `237.1 / 404.3 (16路)` | `10,957 / 10,989` | **无损 `0%`**（12K 贪婪哈希一致） |
+| `6c5a9ab` | Prefill 无损双流通信-计算重叠 `DSGB10_PF_OVERLAP=7` | `86.6 / 153.0` | — | `210.6 / 348.9 (16路)` | `237.1 / 404.3 (16路)` | **`11,227 / 11,303`** | **无损 `0%`**（`ACOMB=0` 下 0 bit diff） |
+| `07bb74e` | 多用户无损扩容 `--slots <= 64` + `DSGB10_WIDE=128` | `84.2 / 146.1`（48槽 c1-12） | — | `210.0 / 471.1`（`copies 565.2`） | `237.1 / 537.5`（`copies 637.5`） | `11,174 / 11,225` | 默认 `OEA=0` **无损 `0%`**（`33/40, NIAH 4/4`） |
+| `61cd16a` | 无损 `--draft-blocks4` + 内联 `CERT_BATCH=1` + `logprobs` | **`84.8 / 150.4`**（`148.3` 全开） | — | **`212.9 / 476.4`** | — | `11,174 / 11,225` | **无损 `0%`**（`TF_KL=0.00000`, `Top-1=100%`, `33/40`） |
+| `4e3090f` | 可选有损解码开关 `DSGB10_MOE_PRUNE` + `OEA` 帕累托 | `84.8 / 150.4`（默认关） | 保守 **`86.8 / 157.6`**；激进 **`95.9 / 179.6`** | `212.9 / 476.4`（默认关） | 4路 **`274.2`**；48路 **`551.2`** | `11,174 / 11,225` | 保守 `KL=0.006 (0掉点)`；激进 `KL=0.042 (-5pt)`；`OEA` `KL=0.005–0.009`；`NIAH 均 4/4` |
+| `68993a9` | 可选有损预填充开关 `DSGB10_PF_RS_BF16=1`（+ `ACOMB=20`） | `84.8 / 150.4`（默认关） | 同上（按需叠加） | `212.9 / 476.4`（默认关） | 同上（按需叠加） | 默认 `11,174 / 11,225`；有损 **`12,375 / 12,437`** | 默认 **`0%`**；有损 `PF_KL=0.0092`, `Top-1=98.8%`, `31/40 (-5pt)`, **`NIAH 4/4`** |
